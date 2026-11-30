@@ -126,7 +126,10 @@ DURATIONS = (10, 15, 20, 30, 45, 60)
 # ---------------------------------------------------------------- Raumzustand
 lock = threading.RLock()
 pin = str(secrets.randbelow(900000) + 100000)
-admin = os.environ.get('ADMIN_KEY') or secrets.token_urlsafe(24)
+admin = os.environ.get('ADMIN_KEY') or secrets.token_urlsafe(24)   # Lehrkraft mit Fragen-Editor
+TEACHER_KEY = os.environ.get('TEACHER_KEY', '').strip()            # Kolleginnen und Kollegen: nur spielen
+ENTRY_KEYS = {admin: True, **({TEACHER_KEY: False} if TEACHER_KEY and TEACHER_KEY != admin else {})}
+editor = False
 players = {}; rejected = {}; phase = 'lobby'; idx = 0; end = 0
 quiz = FIRST_QUIZ; questions = []; duration = 20; roundid = 0; paused = False; frozen = 0; distribution = []
 teacher_last_seen = None; teacher_left_at = None
@@ -135,13 +138,11 @@ NAME_OK = re.compile(r'^[^\W_][\w .-]{0,14}[^\W_]$')
 PAGE = (BASE / 'static' / 'spiel.html').read_text(encoding='utf8')
 
 # All room state is switched only while holding the shared lock.
-ROOM_FIELDS = 'pin admin players rejected phase idx end quiz questions duration roundid paused frozen distribution teacher_last_seen teacher_left_at'.split()
+ROOM_FIELDS = 'pin admin editor players rejected phase idx end quiz questions duration roundid paused frozen distribution teacher_last_seen teacher_left_at'.split()
 MASTER_KEY = admin
 rooms = {}
 def snapshot(): return {k: globals()[k] for k in ROOM_FIELDS}
-rooms[MASTER_KEY] = snapshot()
-# Auf Render gibt es den festen Lehrerraum nur, wenn ADMIN_KEY gesetzt ist.
-if os.environ.get('PORT') and not os.environ.get('ADMIN_KEY'): rooms.pop(MASTER_KEY, None)
+# Jeder Aufruf des Lehrerlinks (ADMIN_KEY oder TEACHER_KEY) öffnet einen eigenen Raum mit eigener PIN.
 room_owners = {}; pending_rooms = {}; join_tickets = {}
 
 # ---------------------------------------------------------------- LernArena-Anbindung
@@ -180,10 +181,10 @@ def locate(key='', token='', join_pin=''):
         if join_pin and join_pin == r['pin']: return k
     return None
 
-def new_room():
+def new_room(can_edit=False):
     if len(rooms) >= 50: raise ValueError('Zu viele Spielräume.')
     k = secrets.token_urlsafe(32)
-    rooms[k] = dict(pin=unique_pin(), admin=k, players={}, rejected={}, phase='lobby', idx=0, end=0, quiz=FIRST_QUIZ, questions=[],
+    rooms[k] = dict(pin=unique_pin(), admin=k, editor=can_edit, players={}, rejected={}, phase='lobby', idx=0, end=0, quiz=FIRST_QUIZ, questions=[],
                     duration=20, roundid=0, paused=False, frozen=0, distribution=[],
                     teacher_last_seen=time.monotonic(), teacher_left_at=None)
     return k
@@ -204,6 +205,7 @@ def build_questions(quiz_id, count):
 
 # ---------------------------------------------------------------- HTTP
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'   # Verbindungen offen halten, spart Rechenzeit
     def log_message(self, format, *args): pass
 
     def reply(self, obj, status=200, html=False):
@@ -221,7 +223,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path not in ("/launch", "/resolve-pin") or self.headers.get("Origin") not in ORIGINS: return self.reply({}, 403)
         self.send_response(204); self.cors()
         self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type"); self.end_headers()
+        self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type"); self.send_header("Content-Length", "0"); self.end_headers()
 
     def launch(self):
         if self.headers.get("Origin") not in ORIGINS: return self.reply({"error": "Keine Berechtigung."}, 403)
@@ -267,12 +269,19 @@ class Handler(BaseHTTPRequestHandler):
             if not IMAGE_NAME.match(name) or not (IMAGE_DIR / name).is_file(): return self.reply({}, 404)
             ext = name.rsplit('.', 1)[1].lower()
             return self.send_file(IMAGE_DIR / name, {'png': 'image/png', 'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'webp': 'image/webp', 'svg': 'image/svg+xml'}[ext])
-        if u.path == '/lehrer' and key not in rooms: return self.reply('<h1>Lehrerlink ungültig</h1><p>Bitte den Lehrerlink mit dem richtigen Schlüssel verwenden.</p>', 403, html=True)
+        if u.path == '/lehrer' and key in ENTRY_KEYS:
+            with lock:
+                try: k = new_room(ENTRY_KEYS[key])
+                except ValueError as e: return self.reply('<h1>' + str(e) + '</h1>', 503, html=True)
+            self.send_response(303); self.send_header('Location', '/lehrer?key=' + k); self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', '0'); self.end_headers(); return
+        if u.path == '/lehrer' and key not in rooms:
+            return self.reply('<meta charset="utf-8"><body style="font:20px Arial;padding:30px"><h1>Spielraum beendet</h1><p>Dieser Spielraum ist geschlossen. Bitte öffne deinen Lehrerlink erneut, dann bekommst du einen neuen Raum.</p></body>', 403, html=True)
         if u.path in ('/', '/schueler', '/lehrer'): return self.reply(PAGE, html=True)
         if u.path == '/health': return self.reply({'ok': True, 'quizze': len(QUIZZES)})
         if u.path == '/quiz':
             with lock:
-                if key not in rooms: return self.reply({'error': 'Keine Berechtigung.'}, 403)
+                if key not in rooms or not rooms[key]['editor']: return self.reply({'error': 'Keine Berechtigung.'}, 403)
                 qid = q.get('id', [''])[0]
                 if qid not in QUIZZES: return self.reply({'error': 'Quiz nicht gefunden.'}, 404)
                 return self.reply({'id': qid, **QUIZZES[qid], 'status': github_status.get(qid, ''), 'github': bool(GITHUB_TOKEN)})
@@ -308,7 +317,7 @@ class Handler(BaseHTTPRequestHandler):
             paused=paused, timerTotal=RESULT_TIME if phase == 'result' else duration,
             remaining=max(0, frozen if paused else end - now),
             correct=q['richtig'] if q and show_result else None,
-            quiz=quiz, quizTitle=QUIZZES[quiz]['titel'] if quiz in QUIZZES else '',
+            canEdit=bool(is_teacher and editor), quiz=quiz, quizTitle=QUIZZES[quiz]['titel'] if quiz in QUIZZES else '',
             quizzes=[{'id': k, 'titel': v['titel'], 'klasse': v['klasse'], 'anzahl': len(v['fragen'])} for k, v in QUIZZES.items()] if is_teacher and phase == 'lobby' else []))
 
     def do_POST(self):
@@ -413,7 +422,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e: self.reply({'error': str(e) or 'Ungültige Anfrage.'}, 400)
 
     def save_quiz(self, d):
-        assert d.get('key') == admin, 'Keine Berechtigung.'
+        assert d.get('key') == admin and editor, 'Keine Berechtigung.'
         data = validate_quiz(d.get('quiz'))
         qid = d.get('id')
         if qid not in QUIZZES: qid = quiz_id_from_title(data['titel'])
@@ -466,16 +475,18 @@ def clock():
                     if time.monotonic() < pending_rooms[k]: continue
                     pending_rooms.pop(k, None)
                 with room_context(k): tick()
-                if k != MASTER_KEY and rooms[k]['teacher_last_seen'] is None:
+                if rooms[k]['teacher_last_seen'] is None:
                     del rooms[k]; room_owners.pop(k, None); pending_rooms.pop(k, None)
         time.sleep(.05)
 
 if __name__ == '__main__':
     threading.Thread(target=clock, daemon=True).start()
     port = int(os.environ.get('PORT', '8080')); host = '0.0.0.0' if args.lan or os.environ.get('PORT') else '127.0.0.1'
+    ThreadingHTTPServer.request_queue_size = 128   # viele Schüler treten gleichzeitig bei
     server = ThreadingHTTPServer((host, port), Handler)
     print(f'Server gestartet auf Port {port} – {len(QUIZZES)} Quiz(ze) geladen', flush=True)
     if not os.environ.get('PORT'):
         print(f'Lehrer (lokal): http://localhost:{port}/lehrer?key={admin}', flush=True)
+        if TEACHER_KEY: print(f'Kollegen (lokal): http://localhost:{port}/lehrer?key={TEACHER_KEY}', flush=True)
         print(f'Schüler (lokal): http://localhost:{port}/schueler', flush=True)
     server.serve_forever()

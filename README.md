@@ -12,7 +12,11 @@ Python 3, keine zusätzlichen Pakete.
 - Optional `GITHUB_TOKEN`: Fine-grained Token mit Schreibrecht (Contents: Read and write) nur für dieses Repository. Damit speichert der Fragen-Editor dauerhaft in GitHub. Ohne Token gelten Änderungen nur bis zum nächsten Neustart.
 - Optional `PUBLIC_URL`: Adresse des Dienstes (Standard `https://quiz-engine.onrender.com`), wird für den Beitritt über LernArena gebraucht.
 
-Lehrkraft: `/lehrer?key=DEIN_ADMIN_KEY` · Schüler: `/schueler`
+- Optional `TEACHER_KEY`: Passwort für Kolleginnen und Kollegen. Damit können sie spielen, aber keine Fragen ändern.
+
+Lehrkraft mit Editor: `/lehrer?key=ADMIN_KEY` · Kollegen: `/lehrer?key=TEACHER_KEY` · Schüler: `/schueler`
+
+Jeder Aufruf eines Lehrerlinks öffnet einen eigenen Spielraum mit eigener PIN. Mehrere Klassen können gleichzeitig spielen (getestet: 3 Klassen × 30 Schüler).
 
 ## Fragen bearbeiten
 
