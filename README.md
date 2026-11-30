@@ -51,3 +51,7 @@ Eine Datei `quizze/<name>.json` anlegen:
 - Der Spielstand liegt nur im Arbeitsspeicher und geht bei einem Neustart verloren.
 - Schüler, die die Verbindung verlieren, können mit demselben Spitznamen wieder beitreten. Ihre Punkte bleiben erhalten.
 - Für Schülernamen bitte Pseudonyme verwenden.
+
+## Weiterentwicklung
+
+Plan für die LernArena (Supabase, eigene Quizze pro Lehrkraft, Quiz-Formular mit KI): [docs/ARCHITEKTUR.md](docs/ARCHITEKTUR.md)
