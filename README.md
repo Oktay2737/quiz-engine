@@ -9,11 +9,20 @@ Python 3, keine zusätzlichen Pakete.
 - Lokal: `python server.py --lan`
 - Render: Web Service, Runtime Python 3, Build Command `echo Ready`, Start Command `python server.py`
 - Umgebungsvariable `ADMIN_KEY`: langes, zufälliges, geheimes Passwort. Niemals in GitHub speichern.
+- Optional `GITHUB_TOKEN`: Fine-grained Token mit Schreibrecht (Contents: Read and write) nur für dieses Repository. Damit speichert der Fragen-Editor dauerhaft in GitHub. Ohne Token gelten Änderungen nur bis zum nächsten Neustart.
 - Optional `PUBLIC_URL`: Adresse des Dienstes (Standard `https://quiz-engine.onrender.com`), wird für den Beitritt über LernArena gebraucht.
 
 Lehrkraft: `/lehrer?key=DEIN_ADMIN_KEY` · Schüler: `/schueler`
 
-## Eigenes Quiz anlegen
+## Fragen bearbeiten
+
+Im Lehrerbereich: **Fragen ansehen / bearbeiten** oder **Neues Quiz**. Gespeichert wird in `quizze/` im Repository (Commit mit `[skip render]`, der Server startet dabei nicht neu).
+
+## Teilnehmer freigeben
+
+Neue Teilnehmer erscheinen bei der Lehrkraft unter **Wartet auf Freigabe**. ✓ lässt zu, ✗ lehnt ab. Abgelehnte Schüler sehen einen Hinweis und können einen anderen Spitznamen wählen. Spitznamen: 2 bis 16 Buchstaben oder Ziffern, keine Emojis.
+
+## Eigenes Quiz als Datei anlegen
 
 Eine Datei `quizze/<name>.json` anlegen:
 

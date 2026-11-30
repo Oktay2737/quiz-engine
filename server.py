@@ -10,7 +10,7 @@ from urllib.error import HTTPError, URLError
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs, unquote
 from pathlib import Path
-import json, time, secrets, threading, argparse, random, os, re, uuid
+import json, time, secrets, threading, argparse, random, os, re, uuid, base64, unicodedata
 
 p = argparse.ArgumentParser(); p.add_argument('--lan', action='store_true'); args = p.parse_args()
 BASE = Path(__file__).parent
@@ -44,6 +44,79 @@ def load_quizzes():
             out[f.stem] = {'titel': str(data.get('titel') or f.stem), 'klasse': str(data.get('klasse') or ''), 'fragen': fragen}
     return out
 
+def validate_quiz(data):
+    """Prüft ein Quiz aus dem Editor. Gibt das bereinigte Quiz zurück oder wirft ValueError."""
+    if not isinstance(data, dict): raise ValueError('Ungültiges Quiz.')
+    titel = str(data.get('titel') or '').strip()[:80]; klasse = str(data.get('klasse') or '').strip()[:10]
+    if not titel: raise ValueError('Bitte einen Titel eingeben.')
+    fragen = []
+    for i, q in enumerate(data.get('fragen') or [], 1):
+        frage = str(q.get('frage') or '').strip()[:300]
+        antworten = [str(a).strip()[:120] for a in (q.get('antworten') or [])][:4]
+        richtig = q.get('richtig')
+        if not frage: raise ValueError(f'Frage {i}: Der Fragetext fehlt.')
+        if not isinstance(richtig, int) or not 0 <= richtig < len(antworten) or not antworten[richtig]:
+            raise ValueError(f'Frage {i}: Bitte die richtige Antwort markieren.')
+        keep = [j for j, a in enumerate(antworten) if a]
+        if len(keep) < 2: raise ValueError(f'Frage {i}: Mindestens zwei Antworten eingeben.')
+        bild = q.get('bild') or None
+        if bild is not None and not (isinstance(bild, str) and IMAGE_NAME.match(bild)): bild = None
+        fragen.append({'frage': frage, 'antworten': [antworten[j] for j in keep], 'richtig': keep.index(richtig), 'bild': bild})
+    if not fragen: raise ValueError('Das Quiz braucht mindestens eine Frage.')
+    if len(fragen) > 200: raise ValueError('Höchstens 200 Fragen.')
+    return {'titel': titel, 'klasse': klasse, 'fragen': fragen}
+
+def quiz_id_from_title(titel):
+    t = unicodedata.normalize('NFKD', titel.lower().replace('ä', 'ae').replace('ö', 'oe').replace('ü', 'ue').replace('ß', 'ss'))
+    t = re.sub(r'[^a-z0-9]+', '_', t.encode('ascii', 'ignore').decode()).strip('_')[:50] or 'quiz'
+    base, n = t, 2
+    while t in QUIZZES: t = f'{base}_{n}'; n += 1
+    return t
+
+def quiz_file_content(q):
+    out = {'titel': q['titel'], 'klasse': q['klasse'], 'fragen': []}
+    for f in q['fragen']:
+        item = {'frage': f['frage'], 'antworten': f['antworten'], 'richtig': f['richtig']}
+        if f.get('bild'): item['bild'] = f['bild']
+        out['fragen'].append(item)
+    return json.dumps(out, ensure_ascii=False, indent=1) + '\n'
+
+GITHUB_TOKEN = os.environ.get('GITHUB_TOKEN', '').strip()
+GITHUB_REPO = os.environ.get('GITHUB_REPO', 'Oktay2737/quiz-engine').strip()
+GITHUB_BRANCH = os.environ.get('GITHUB_BRANCH', 'main').strip()
+github_status = {}   # quiz_id -> letzter Speicherstatus
+
+def save_to_github(quiz_id, content):
+    """Schreibt quizze/<id>.json ins Repository. '[skip render]' verhindert einen Neustart des Servers."""
+    path = f'quizze/{quiz_id}.json'; url = f'https://api.github.com/repos/{GITHUB_REPO}/contents/{path}'
+    headers = {'Authorization': 'Bearer ' + GITHUB_TOKEN, 'Accept': 'application/vnd.github+json', 'User-Agent': 'quiz-engine'}
+    sha = None
+    try:
+        with urlopen(Request(url + '?ref=' + GITHUB_BRANCH, headers=headers), timeout=15) as r: sha = json.load(r).get('sha')
+    except HTTPError as e:
+        if e.code != 404: raise
+    body = {'message': f'Quiz {quiz_id} im Lehrer-Editor geändert [skip render]', 'branch': GITHUB_BRANCH,
+            'content': base64.b64encode(content.encode('utf8')).decode()}
+    if sha: body['sha'] = sha
+    req = Request(url, data=json.dumps(body).encode(), headers={**headers, 'Content-Type': 'application/json'}, method='PUT')
+    with urlopen(req, timeout=20) as r: r.read()
+
+def persist_quiz(quiz_id):
+    content = quiz_file_content(QUIZZES[quiz_id])
+    try: (QUIZ_DIR / f'{quiz_id}.json').write_text(content, encoding='utf8')
+    except OSError: pass
+    if not GITHUB_TOKEN:
+        github_status[quiz_id] = 'Gespeichert – aber nur bis zum nächsten Neustart (GITHUB_TOKEN fehlt).'; return
+    github_status[quiz_id] = 'Wird in GitHub gespeichert …'
+    def work():
+        try: save_to_github(quiz_id, content); msg = 'Dauerhaft in GitHub gespeichert.'
+        except HTTPError as e:
+            msg = 'GitHub-Speichern fehlgeschlagen: ' + ('Token ungültig oder ohne Schreibrecht.' if e.code in (401, 403, 404) else f'Fehler {e.code}.') + ' Änderung gilt nur bis zum Neustart.'
+        except Exception as e: msg = 'GitHub-Speichern fehlgeschlagen (' + (str(e) or e.__class__.__name__) + '). Änderung gilt nur bis zum Neustart.'
+        with lock: github_status[quiz_id] = msg
+        print(f'[{quiz_id}] {msg}', flush=True)
+    threading.Thread(target=work, daemon=True).start()
+
 QUIZZES = load_quizzes()
 if not QUIZZES: raise SystemExit('Keine Quizdateien in quizze/ gefunden.')
 FIRST_QUIZ = next(iter(QUIZZES))
@@ -54,14 +127,15 @@ DURATIONS = (10, 15, 20, 30, 45, 60)
 lock = threading.RLock()
 pin = str(secrets.randbelow(900000) + 100000)
 admin = os.environ.get('ADMIN_KEY') or secrets.token_urlsafe(24)
-players = {}; phase = 'lobby'; idx = 0; end = 0
+players = {}; rejected = {}; phase = 'lobby'; idx = 0; end = 0
 quiz = FIRST_QUIZ; questions = []; duration = 20; roundid = 0; paused = False; frozen = 0; distribution = []
 teacher_last_seen = None; teacher_left_at = None
 RESULT_TIME = 10; PLAYER_TIMEOUT = 15; TEACHER_TIMEOUT = 25; TEACHER_CLOSE_GRACE = 8; REJOIN_AFTER = 6
+NAME_OK = re.compile(r'^[^\W_][\w .-]{0,14}[^\W_]$')
 PAGE = (BASE / 'static' / 'spiel.html').read_text(encoding='utf8')
 
 # All room state is switched only while holding the shared lock.
-ROOM_FIELDS = 'pin admin players phase idx end quiz questions duration roundid paused frozen distribution teacher_last_seen teacher_left_at'.split()
+ROOM_FIELDS = 'pin admin players rejected phase idx end quiz questions duration roundid paused frozen distribution teacher_last_seen teacher_left_at'.split()
 MASTER_KEY = admin
 rooms = {}
 def snapshot(): return {k: globals()[k] for k in ROOM_FIELDS}
@@ -102,21 +176,21 @@ def room_context(key):
 def locate(key='', token='', join_pin=''):
     if isinstance(key, str) and key in rooms: return key
     for k, r in rooms.items():
-        if isinstance(token, str) and token and token in r['players']: return k
+        if isinstance(token, str) and token and (token in r['players'] or token in r['rejected']): return k
         if join_pin and join_pin == r['pin']: return k
     return None
 
 def new_room():
     if len(rooms) >= 50: raise ValueError('Zu viele Spielräume.')
     k = secrets.token_urlsafe(32)
-    rooms[k] = dict(pin=unique_pin(), admin=k, players={}, phase='lobby', idx=0, end=0, quiz=FIRST_QUIZ, questions=[],
+    rooms[k] = dict(pin=unique_pin(), admin=k, players={}, rejected={}, phase='lobby', idx=0, end=0, quiz=FIRST_QUIZ, questions=[],
                     duration=20, roundid=0, paused=False, frozen=0, distribution=[],
                     teacher_last_seen=time.monotonic(), teacher_left_at=None)
     return k
 
 def active(v, now=None):
     """Spieler zählt für 'alle haben geantwortet', wenn er verbunden ist und nicht auf die nächste Frage wartet."""
-    return not v.get('waiting') and (now or time.monotonic()) - v['last_seen'] <= PLAYER_TIMEOUT
+    return v.get('ok') and not v.get('waiting') and (now or time.monotonic()) - v['last_seen'] <= PLAYER_TIMEOUT
 
 def build_questions(quiz_id, count):
     pool = QUIZZES[quiz_id]['fragen']
@@ -196,6 +270,12 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == '/lehrer' and key not in rooms: return self.reply('<h1>Lehrerlink ungültig</h1><p>Bitte den Lehrerlink mit dem richtigen Schlüssel verwenden.</p>', 403, html=True)
         if u.path in ('/', '/schueler', '/lehrer'): return self.reply(PAGE, html=True)
         if u.path == '/health': return self.reply({'ok': True, 'quizze': len(QUIZZES)})
+        if u.path == '/quiz':
+            with lock:
+                if key not in rooms: return self.reply({'error': 'Keine Berechtigung.'}, 403)
+                qid = q.get('id', [''])[0]
+                if qid not in QUIZZES: return self.reply({'error': 'Quiz nicht gefunden.'}, 404)
+                return self.reply({'id': qid, **QUIZZES[qid], 'status': github_status.get(qid, ''), 'github': bool(GITHUB_TOKEN)})
         if u.path != '/state': return self.reply({}, 404)
         with lock:
             room = locate(key, token)
@@ -209,14 +289,17 @@ class Handler(BaseHTTPRequestHandler):
         global teacher_last_seen, teacher_left_at
         tick(); me = players.get(token); now = time.monotonic()
         if me: me['last_seen'] = now
+        if not me and token in rejected: rejected.pop(token, None); was_rejected = True
+        else: was_rejected = False
         is_teacher = key == admin
         if is_teacher: teacher_last_seen = now; teacher_left_at = None; pending_rooms.pop(key, None)
-        roster = sorted([{'name': v['name'], 'score': v['score'], 'online': now - v['last_seen'] <= PLAYER_TIMEOUT} for v in players.values()], key=lambda x: -x['score'])
+        roster = sorted([{'name': v['name'], 'score': v['score'], 'online': now - v['last_seen'] <= PLAYER_TIMEOUT} for v in players.values() if v.get('ok')], key=lambda x: -x['score'])
+        pending = [{'id': v['id'], 'name': v['name']} for v in players.values() if not v.get('ok')] if is_teacher else []
         q = questions[idx] if questions and phase != 'lobby' else None
         show_result = phase in ('result', 'finished')
         self.reply(dict(
             phase=phase, roundid=roundid, total=len(questions), idx=idx, pin=pin if is_teacher else '', players=roster,
-            valid=me is not None, mine=me['answer'] if me else None,
+            valid=me is not None, mine=me['answer'] if me else None, pendingMe=bool(me and not me.get('ok')), rejected=was_rejected, pending=pending,
             answered=sum(v['answer'] is not None for v in players.values() if active(v, now)),
             eligible=sum(active(v, now) for v in players.values()),
             waiting=bool(me and me.get('waiting')),
@@ -233,8 +316,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == '/resolve-pin': return self.resolve_pin()
         if self.path != '/api': return self.reply({}, 404)
         try:
-            n = int(self.headers.get('Content-Length', 0)); assert 0 < n < 4096
+            n = int(self.headers.get('Content-Length', 0)); assert 0 < n < 300000
             d = json.loads(self.rfile.read(n)); a = d['action']
+            assert n < 4096 or a == 'save_quiz', 'Anfrage zu groß.'
             with lock:
                 if a == 'join_ticket':
                     ticket = join_tickets.pop(d.get('ticket', ''), None)
@@ -248,8 +332,9 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e: self.reply({'error': str(e) or 'Ungültige Anfrage.'}, 400)
 
     def join(self, d):
-        name = str(d.get('name', '')).strip()[:24]
-        assert phase in ('lobby', 'question', 'result') and d.get('pin') == pin and name, 'PIN oder Name ungültig.'
+        name = ' '.join(str(d.get('name', '')).split())
+        assert phase in ('lobby', 'question', 'result') and d.get('pin') == pin, 'Spiel-PIN ungültig.'
+        assert NAME_OK.match(name), 'Spitzname: 2 bis 16 Buchstaben oder Ziffern, keine Emojis.'
         device = d.get('device'); assert isinstance(device, str) and len(device) == 48, 'Browserkennung fehlt.'
         now = time.monotonic()
         # Wiedereinstieg: gleicher Browser, oder gleicher Name nach Verbindungsabbruch -> Punkte bleiben erhalten.
@@ -260,19 +345,23 @@ class Handler(BaseHTTPRequestHandler):
             raise AssertionError('Name bereits vergeben.')
         t = secrets.token_urlsafe(24)
         if old is not None:
-            v = players.pop(old); v.update(name=name, device=device, last_seen=now)
+            v = players.pop(old)
+            if v['name'] != name: v['ok'] = False      # neuer Name muss neu freigegeben werden
+            v.update(name=name, device=device, last_seen=now)
             if phase == 'question' and v['answer'] is None: v['waiting'] = False
             players[t] = v
         else:
             assert len(players) < 60, 'Spiel voll.'
             # Nachzügler dürfen sofort mitspielen, wenn die Frage noch läuft.
-            players[t] = {'name': name, 'score': 0, 'answer': None, 'answer_points': 0, 'last_seen': now, 'device': device, 'waiting': phase == 'result'}
+            players[t] = {'id': secrets.token_hex(6), 'name': name, 'score': 0, 'answer': None, 'answer_points': 0, 'last_seen': now,
+                          'device': device, 'waiting': phase == 'result', 'ok': False}
         return self.reply({'token': t})
 
     def room_action(self, d, a):
         global phase, idx, end, pin, quiz, questions, duration, roundid, paused, frozen, teacher_last_seen, teacher_left_at
         try:
             tick()
+            if a == 'save_quiz': return self.save_quiz(d)
             if a == 'leave':
                 v = players.get(d.get('token'))
                 if v: v['last_seen'] = 0 if phase != 'lobby' else v['last_seen']
@@ -284,7 +373,7 @@ class Handler(BaseHTTPRequestHandler):
             if a == 'join': return self.join(d)
             if a == 'answer':
                 v = players.get(d.get('token')); c = d.get('choice')
-                assert v and not v.get('waiting') and phase == 'question' and not paused and d.get('idx') == idx and v['answer'] is None \
+                assert v and v.get('ok') and not v.get('waiting') and phase == 'question' and not paused and d.get('idx') == idx and v['answer'] is None \
                     and type(c) == int and 0 <= c < len(questions[idx]['antworten']) and d.get('roundid') == roundid, 'Antwort nicht möglich.'
                 v['answer'] = c
                 v['answer_points'] = 500 + int(500 * max(0, end - time.monotonic()) / duration)
@@ -293,7 +382,19 @@ class Handler(BaseHTTPRequestHandler):
                 assert d.get('key') == admin, 'Keine Berechtigung.'
                 if a == 'kickall':
                     clear_game(); teacher_last_seen = time.monotonic(); teacher_left_at = None
-                elif a == 'start' and phase == 'lobby' and players:
+                elif a in ('approve', 'reject'):
+                    t = next((t for t, v in players.items() if v['id'] == d.get('id')), None)
+                    assert t, 'Teilnehmer nicht gefunden.'
+                    if a == 'approve':
+                        players[t]['ok'] = True
+                        if phase == 'question': players[t]['waiting'] = False
+                    else:
+                        players.pop(t); rejected[t] = time.monotonic()
+                elif a == 'approve_all':
+                    for v in players.values():
+                        if not v.get('ok'): v['ok'] = True; v['waiting'] = v['waiting'] and phase != 'question'
+                elif a == 'start' and phase == 'lobby':
+                    assert any(v.get('ok') for v in players.values()), 'Bitte zuerst mindestens einen Teilnehmer zulassen.'
                     qz = d.get('quiz'); count = d.get('count'); dur = d.get('duration')
                     assert qz in QUIZZES and count in COUNTS and dur in DURATIONS, 'Ungültige Einstellungen.'
                     quiz = qz; duration = dur; questions = build_questions(qz, count); idx = 0; roundid += 1; begin()
@@ -311,10 +412,18 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({'ok': True})
         except Exception as e: self.reply({'error': str(e) or 'Ungültige Anfrage.'}, 400)
 
+    def save_quiz(self, d):
+        assert d.get('key') == admin, 'Keine Berechtigung.'
+        data = validate_quiz(d.get('quiz'))
+        qid = d.get('id')
+        if qid not in QUIZZES: qid = quiz_id_from_title(data['titel'])
+        QUIZZES[qid] = data; persist_quiz(qid)
+        return self.reply({'ok': True, 'id': qid, 'status': github_status.get(qid, '')})
+
 # ---------------------------------------------------------------- Spielablauf
 def clear_game():
     global phase, idx, end, pin, roundid, paused, frozen
-    players.clear(); idx = 0; phase = 'lobby'; paused = False; frozen = 0; end = 0; roundid += 1; pin = unique_pin()
+    players.clear(); rejected.clear(); idx = 0; phase = 'lobby'; paused = False; frozen = 0; end = 0; roundid += 1; pin = unique_pin()
 
 def begin():
     global phase, end
@@ -325,7 +434,7 @@ def reveal():
     global phase, end, distribution
     q = questions[idx]; distribution = [0] * (len(q['antworten']) + 1)
     for v in players.values():
-        if v.get('waiting'): continue
+        if v.get('waiting') or not v.get('ok'): continue
         distribution[v['answer'] if v['answer'] is not None else len(q['antworten'])] += 1
         if v['answer'] == q['richtig']: v['score'] += v.get('answer_points', 0)
     phase = 'result'; end = time.monotonic() + RESULT_TIME
@@ -333,6 +442,8 @@ def reveal():
 def tick():
     global phase, idx, teacher_last_seen, teacher_left_at
     now = time.monotonic()
+    for t, at in list(rejected.items()):
+        if now - at > 120: rejected.pop(t, None)
     if phase == 'lobby':   # Nur in der Lobby werden getrennte Spieler entfernt; im Spiel bleiben ihre Punkte.
         for t, v in list(players.items()):
             if now - v['last_seen'] > PLAYER_TIMEOUT: players.pop(t, None)
