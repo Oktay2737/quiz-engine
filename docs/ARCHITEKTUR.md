@@ -1,6 +1,6 @@
 # Quiz Engine – Architektur und Weg in die LernArena
 
-Stand: 30.11.2026 · Version der Quiz Engine: v1 (Render, Repository `Oktay2737/quiz-engine`)
+Stand: 30.11.2026 (korrigiert nach Abgleich mit LernArena DEV) · Version der Quiz Engine: v1 (Render, Repository `Oktay2737/quiz-engine`)
 
 Dieses Dokument beschreibt, was die Quiz Engine heute kann, was für die LernArena geändert werden muss und wie Lehrkräfte später Quizze mit einem Formular und KI erstellen. Es ist die Grundlage für **Phase VII (Universal Quiz Engine)**, **Phase VIII (Quiz Creator)**, **Phase XI (lehrereigene Spiele)** und **Phase XII (Inhalt, Recht, KI-Prüfung)** des LernArena-Masterplans V2.6.
 
@@ -38,86 +38,72 @@ Quiz Engine (Render)  ◄── Schüler: PIN oder QR, Spitzname, Freigabe durch
 
 ---
 
-## 3. Datenmodell (Entwurf für Supabase)
+## 3. Datenmodell – vorhandene Tabellen in LernArena DEV nutzen
 
-Die Fragen werden als `jsonb` im Quiz gespeichert. Ein Quiz wird immer als Ganzes geladen und gespeichert, deshalb ist eine eigene Fragentabelle nicht nötig. Das Format entspricht 1:1 den heutigen JSON-Dateien, so dass die Migration einfach bleibt.
+**Korrektur (30.11.2026):** Die DEV-Datenbank (`vtpcakapdamdvxdlgjwi`) enthält bereits passende Tabellen. Es wird **keine** neue Tabelle `quizzes` angelegt. Ein Quiz ist ein Eintrag in `games` mit `engine_type = 'quiz_engine'`.
 
-```sql
-create table public.quizzes (
-  id            uuid primary key default gen_random_uuid(),
-  owner_id      uuid not null references auth.users(id) on delete cascade,
-  title         text not null check (char_length(title) between 1 and 80),
-  content_lang  text not null default 'de',          -- Sprache des Inhalts (unabhängig von der Oberfläche)
-  country_code  text references public.countries(code),
-  questions     jsonb not null,                      -- [{frage, antworten[], richtig, bild?}]
-  visibility    text not null default 'private'
-                check (visibility in ('private','shared','public')),
-  review_status text not null default 'draft'
-                check (review_status in ('draft','pending','approved','rejected')),
-  source        text not null default 'manual'
-                check (source in ('manual','import','ai_prompt','ai_api')),
-  created_at    timestamptz not null default now(),
-  updated_at    timestamptz not null default now(),
-  constraint questions_is_array check (jsonb_typeof(questions) = 'array'),
-  constraint questions_limit check (jsonb_array_length(questions) between 1 and 200)
-);
+| Tabelle | Inhalt | Bemerkung |
+|---|---|---|
+| `games` | Titel, Slug, Beschreibung, `game_type`, `engine_type`, `status` (draft/published/archived), `active`, `created_by` | Eigentümer = `created_by` |
+| `quiz_questions` | `game_id`, `difficulty`, `question_text`, `question_image_url`, `explanation`, `answer_count` (4/6/8), `time_seconds`, `points`, `sort_order`, `active` | eine Zeile pro Frage |
+| `quiz_answers` | `question_id`, `answer_text`, `answer_image_url`, `is_correct`, `sort_order` (1–8) | eine Zeile pro Antwort |
+| `quiz_settings` | Standardzeit, Fragenanzahl, Ergebniszeit, Mischen, Musik, Speed-Bonus, Nachzügler | eine Zeile pro Quiz |
+| `game_subjects`, `game_grades`, `game_countries`, `game_languages` | Zuordnungen | mehrere möglich |
+| `active_rooms` | laufende Räume mit PIN, Lehrkraft, Heartbeat, Ablaufzeit | für zentralen PIN-Beitritt |
+| `media_assets` | Bilder mit Lizenz und Quelle | für Fragen- und Antwortbilder |
 
--- Zuordnungen wie bei anderen Spielen (mehrere möglich, ohne Duplikate)
-create table public.quiz_assignments (
-  quiz_id       uuid references public.quizzes(id) on delete cascade,
-  subject_id    uuid references public.subjects(id),
-  grade_id      uuid references public.grades(id),
-  topic_id      uuid,
-  primary key (quiz_id, subject_id, grade_id)
-);
-```
+### Abgleich mit der Quiz Engine v1
 
-Hinweis: Tabellen- und Spaltennamen für `countries`, `subjects`, `grades` müssen an die vorhandene LernArena-Datenbank angepasst werden.
+| Thema | Datenbank | Quiz Engine v1 | Anpassung |
+|---|---|---|---|
+| Antworten pro Frage | `answer_count` 4, 6 oder 8 | 2–4 | Engine: 6 und 8 Kacheln ergänzen; Frage mit 2 Antworten (Richtig/Falsch) in der DB erlauben oder als 4 speichern – **Entscheidung nötig** |
+| Mehrere richtige Antworten | `is_correct` pro Antwort möglich | genau eine | Prüfung „genau eine richtige Antwort“ per Constraint/Trigger oder Engine erweitern – **Entscheidung nötig** |
+| Zeit pro Frage | `time_seconds` je Frage, sonst `quiz_settings` | eine Zeit pro Spiel | Engine übernimmt Zeit je Frage |
+| Punkte | `points` je Frage, Speed-Bonus in Settings | 500–1000 je nach Zeit | Engine: `points` als Höchstwert, Bonus nach Setting |
+| Schwierigkeit | `difficulty` je Frage, `active_rooms.difficulty` | keine | Engine filtert Fragen nach gewählter Schwierigkeit |
+| Erklärung | `explanation` | keine | nach der Auflösung anzeigen |
+| Bilder | URLs in Frage und Antwort | Datei in `quizze/bilder` | Engine zeigt URLs aus Supabase Storage |
 
-### Format einer Frage
+### Fehlende RLS-Regeln für lehrereigene Quizze (Phase XI)
 
-```json
-{ "frage": "Wie viele Bits sind 1 Byte?", "antworten": ["8", "2", "10", "100"], "richtig": 0, "bild": null }
-```
-
-- v1 erlaubt 2–4 Antworten. Der LernArena-Plan sieht 2–9 vor. Die Engine-Oberfläche (Farben, Formen) muss dafür erweitert werden.
-- Mehrsprachige Inhalte: zunächst ein Quiz pro Inhaltssprache (`content_lang`). Übersetzte Fassungen als eigene Quizze mit Verweis (`translation_of`) sind später möglich.
-
-### RLS-Regeln (Entwurf)
+Heute dürfen nur Administratoren in `games`, `quiz_questions`, `quiz_answers`, `quiz_settings` schreiben. Lehrkräfte lesen nur veröffentlichte Spiele. Ergänzt werden müssen (Entwurf, erst in DEV testen):
 
 ```sql
-alter table public.quizzes enable row level security;
+-- Hilfsfunktion: freigegebene Lehrkraft
+create or replace function public.is_approved_teacher() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from teacher_profiles where id = auth.uid() and approved = true)
+$$;
 
--- Lesen: eigene Quizze immer; geteilte/öffentliche nur für freigegebene Lehrkräfte und nur, wenn geprüft
-create policy quizzes_select on public.quizzes for select using (
-  owner_id = auth.uid()
-  or (visibility in ('shared','public') and review_status = 'approved' and public.is_approved_teacher())
-);
+-- games: eigene Quiz-Spiele lesen, anlegen, ändern, löschen
+create policy "Teachers read own games" on public.games for select
+  using (created_by = auth.uid());
+create policy "Teachers create own quiz games" on public.games for insert
+  with check (created_by = auth.uid() and public.is_approved_teacher()
+              and engine_type = 'quiz_engine' and status = 'draft');
+create policy "Teachers update own games" on public.games for update
+  using (created_by = auth.uid()) with check (created_by = auth.uid());
+create policy "Teachers delete own games" on public.games for delete
+  using (created_by = auth.uid());
 
--- Anlegen: nur freigegebene Lehrkräfte, nur für sich selbst
-create policy quizzes_insert on public.quizzes for insert with check (
-  owner_id = auth.uid() and public.is_approved_teacher()
-);
-
--- Ändern und Löschen: nur der Eigentümer
-create policy quizzes_update on public.quizzes for update
-  using (owner_id = auth.uid()) with check (owner_id = auth.uid());
-create policy quizzes_delete on public.quizzes for delete using (owner_id = auth.uid());
+-- quiz_questions / quiz_answers / quiz_settings: Zugriff über das Spiel des Eigentümers
+create policy "Teachers manage own quiz questions" on public.quiz_questions for all
+  using (exists (select 1 from games g where g.id = game_id and g.created_by = auth.uid()))
+  with check (exists (select 1 from games g where g.id = game_id and g.created_by = auth.uid()));
+-- quiz_answers analog über quiz_questions -> games; quiz_settings analog über games
 ```
 
-- `public.is_approved_teacher()` ist eine `security definer`-Funktion, die `teacher_profiles.approved` prüft (wie heute in `/launch`).
-- Ändert der Eigentümer ein geteiltes Quiz, wird `review_status` wieder auf `pending` gesetzt (Trigger), damit geänderte Inhalte erneut geprüft werden.
-- Administratoren bekommen eigene Policies für Prüfung und Freigabe (Phase XII).
+- Veröffentlichen (`status = 'published'`) dürfen Lehrkräfte **nicht** selbst; das bleibt Administratoren vorbehalten (Phase XII). Ein Trigger verhindert, dass Lehrkräfte `status`, `active`, `required_plan` oder `created_by` ändern.
+- Ändert der Eigentümer ein veröffentlichtes Quiz, fällt es per Trigger auf `draft` zurück, bis es erneut geprüft ist.
+- Speichern eines ganzen Quiz (Fragen + Antworten) über eine RPC `save_own_quiz(p_game_id, p_quiz jsonb)`, damit alles in einer Transaktion passiert und die Engine-Regeln (genau eine richtige Antwort, Antwortanzahl) serverseitig geprüft werden.
 
 ### Laden durch die Quiz Engine
 
-Die Engine bekommt **keinen** Service-Role-Schlüssel. Stattdessen:
+Die Engine bekommt **keinen** Service-Role-Schlüssel:
 
-1. Die LernArena ruft `/launch` mit dem Supabase-Token der Lehrkraft und der `quiz_id` auf.
-2. Die Engine ruft mit diesem Token eine RPC `get_quiz_for_play(quiz_id)` auf. Die RLS-Regeln entscheiden, ob die Lehrkraft das Quiz lesen darf.
-3. Die Engine prüft das Format (wie heute `validate_quiz`) und legt den Raum an.
-
----
+1. Die LernArena ruft `/launch` mit dem Supabase-Token der Lehrkraft und der `game_id` auf.
+2. Die Engine ruft mit diesem Token eine RPC `get_quiz_for_play(p_game_id, p_difficulty)` auf. Sie liefert Fragen, Antworten und Einstellungen, wenn die Lehrkraft das Spiel lesen darf (eigenes Spiel oder veröffentlicht).
+3. Die Engine trägt den Raum in `active_rooms` ein (PIN, Heartbeat), damit der zentrale PIN-Beitritt funktioniert.
 
 ## 4. Rechte im Überblick
 
@@ -180,7 +166,7 @@ Regeln:
 ### 5.4 Prüfung der KI-Antwort (Server)
 
 1. JSON lesen. Bei Fehlern: verständliche Meldung („Die Antwort ist kein gültiges Quiz. Bitte erneut versuchen.“).
-2. Format prüfen wie `validate_quiz`: Fragetext vorhanden, 2–4 (später 2–9) Antworten, genau eine richtige.
+2. Format prüfen wie `validate_quiz`: Fragetext vorhanden, Antwortanzahl passend zu `answer_count`, genau eine richtige.
 3. Doppelte Fragen und doppelte Antworten markieren.
 4. Länge begrenzen (Frage 300, Antwort 120 Zeichen).
 5. Ergebnis im Editor anzeigen, Auffälligkeiten orange markieren.
@@ -208,9 +194,9 @@ Regeln:
 
 | Schritt | Inhalt | Phase |
 |---|---|---|
-| 1 | Tabellen `quizzes`, `quiz_assignments`, RLS, RPC `get_quiz_for_play` in **DEV** anlegen, Sicherheitstests (Eigentümer, Fremde, Schüler, anonym) | VII |
+| 1 | Entscheidungen klären (2 Antworten, mehrere richtige), RLS-Regeln, Schutz-Trigger, RPCs `get_quiz_for_play` und `save_own_quiz` in **DEV**, Sicherheitstests (Eigentümer, Fremde, Schüler, anonym) | VII |
 | 2 | Quiz Engine: `/launch` nimmt `quiz_id`, lädt per RPC; Dateien in `quizze/` bleiben als Fallback für lokale Tests | VII |
-| 3 | Vorhandene JSON-Quizze einmalig importieren (Eigentümer: Oktay Öztürk) | VII |
+| 3 | Vorhandene JSON-Quizze einmalig in `games`/`quiz_questions`/`quiz_answers` importieren (Eigentümer: Oktay Öztürk) | VII |
 | 4 | LernArena-Oberfläche: Meine Quizze (anlegen, bearbeiten, löschen, kopieren, teilen) | VIII / XI |
 | 5 | Import (Excel, CSV, JSON) mit Vorschau | VIII |
 | 6 | KI-Formular, kostenloser Weg | VIII |
