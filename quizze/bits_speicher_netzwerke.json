@@ -1,0 +1,332 @@
+{
+ "titel": "Bits, Speicher und Netzwerke",
+ "klasse": "5",
+ "fragen": [
+  {
+   "frage": "Was ist ein Bit?",
+   "antworten": [
+    "Die kleinste Einheit: 0 oder 1",
+    "Ein Buchstabe",
+    "Ein Foto",
+    "Ein Kabel"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Eine Lampe ist an. Welches Bit passt?",
+   "antworten": [
+    "1",
+    "0",
+    "8",
+    "10"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Eine Lampe ist aus. Welches Bit passt?",
+   "antworten": [
+    "0",
+    "1",
+    "2",
+    "8"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Wie viele Zustände hat ein Bit?",
+   "antworten": [
+    "2",
+    "1",
+    "4",
+    "8"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Warum sieht man im Film oft 0 und 1?",
+   "antworten": [
+    "Der Computer speichert alles mit 0 und 1",
+    "Das ist nur Dekoration",
+    "Das sind Telefonnummern",
+    "Das sind Uhrzeiten"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Wie viele Möglichkeiten gibt es mit 2 Bits?",
+   "antworten": [
+    "4",
+    "2",
+    "8",
+    "16"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Wie viele Möglichkeiten gibt es mit 3 Bits?",
+   "antworten": [
+    "8",
+    "3",
+    "6",
+    "9"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Was passiert, wenn ein Bit dazukommt?",
+   "antworten": [
+    "Die Möglichkeiten verdoppeln sich",
+    "Die Möglichkeiten werden halbiert",
+    "Nichts",
+    "Es gibt eine Möglichkeit mehr"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Wie viele Bits sind 1 Byte?",
+   "antworten": [
+    "8",
+    "2",
+    "10",
+    "100"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Wie viele Möglichkeiten gibt es mit 1 Byte?",
+   "antworten": [
+    "256",
+    "8",
+    "100",
+    "1 000"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Was kann man mit 1 Byte speichern?",
+   "antworten": [
+    "Einen Buchstaben",
+    "Einen ganzen Film",
+    "Ein Foto",
+    "Ein Lied"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Welche Einheit ist am kleinsten?",
+   "antworten": [
+    "Byte",
+    "KB",
+    "MB",
+    "GB"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Welche Einheit ist am größten?",
+   "antworten": [
+    "TB",
+    "GB",
+    "MB",
+    "KB"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Welche Reihenfolge ist richtig?",
+   "antworten": [
+    "Byte – KB – MB – GB",
+    "KB – Byte – GB – MB",
+    "GB – MB – KB – Byte",
+    "MB – KB – GB – Byte"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "1 GB sind ungefähr …",
+   "antworten": [
+    "1 000 MB",
+    "10 MB",
+    "100 MB",
+    "1 000 000 GB"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "1 KB sind ungefähr …",
+   "antworten": [
+    "1 000 Byte",
+    "8 Byte",
+    "100 Bit",
+    "1 000 MB"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Wie groß ist ein Foto vom Handy ungefähr?",
+   "antworten": [
+    "3 MB",
+    "3 KB",
+    "3 GB",
+    "3 TB"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Wie groß ist ein Film ungefähr?",
+   "antworten": [
+    "1 GB",
+    "1 KB",
+    "1 Byte",
+    "1 Bit"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Ein Foto hat 3 MB. Wie viele Fotos passen auf 3 GB?",
+   "antworten": [
+    "Ca. 1 000",
+    "Ca. 10",
+    "Ca. 100",
+    "Ca. 3"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Was ist ein Netzwerk?",
+   "antworten": [
+    "Geräte sind verbunden und tauschen Daten aus",
+    "Ein Computer ohne Strom",
+    "Ein USB-Stick",
+    "Ein Programm zum Malen"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Welches Gerät sendet die WLAN-Signale?",
+   "antworten": [
+    "Der Router",
+    "Die Maus",
+    "Der Bildschirm",
+    "Die Tastatur"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Was ist WLAN?",
+   "antworten": [
+    "Ein Netzwerk mit Funk",
+    "Ein Kabel",
+    "Ein Speicher",
+    "Ein Drucker"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Was ist Bluetooth?",
+   "antworten": [
+    "Funk für kurze Strecken",
+    "Ein Netzwerkkabel",
+    "Ein großer Speicher",
+    "Ein Router"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Wie weit reicht Bluetooth ungefähr?",
+   "antworten": [
+    "Ca. 10 Meter",
+    "Ca. 1 Kilometer",
+    "Ca. 1 Zentimeter",
+    "Ca. 500 Meter"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Wie verbinden sich kabellose Kopfhörer mit dem Handy?",
+   "antworten": [
+    "Bluetooth",
+    "LAN-Kabel",
+    "USB-Stick",
+    "Speicherkarte"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Wie kommt der Drucker im Klassenraum ins Netzwerk?",
+   "antworten": [
+    "WLAN",
+    "Bluetooth",
+    "Speicherkarte",
+    "Gar nicht"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Welche Verbindung braucht ein Kabel?",
+   "antworten": [
+    "LAN",
+    "WLAN",
+    "Bluetooth",
+    "Funk"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Was ist ein Speichergerät?",
+   "antworten": [
+    "USB-Stick",
+    "Router",
+    "Maus",
+    "Lautsprecher"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Wo liegt die Cloud?",
+   "antworten": [
+    "Im Internet",
+    "Im Bildschirm",
+    "In der Maus",
+    "Im Drucker"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Was ist ein Backup?",
+   "antworten": [
+    "Eine Kopie deiner Daten",
+    "Ein Virus",
+    "Ein Passwort",
+    "Ein Kabel"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Wie sicherst du wichtige Dateien am besten?",
+   "antworten": [
+    "An zwei Orten",
+    "Nur auf einem USB-Stick",
+    "Gar nicht",
+    "Nur im Papierkorb"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Richtig oder falsch: Bluetooth braucht einen Router.",
+   "antworten": [
+    "Falsch",
+    "Richtig"
+   ],
+   "richtig": 0
+  },
+  {
+   "frage": "Richtig oder falsch: 1 TB ist größer als 1 GB.",
+   "antworten": [
+    "Richtig",
+    "Falsch"
+   ],
+   "richtig": 0
+  }
+ ]
+}
