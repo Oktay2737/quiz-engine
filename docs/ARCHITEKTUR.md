@@ -56,8 +56,8 @@ Quiz Engine (Render)  ◄── Schüler: PIN oder QR, Spitzname, Freigabe durch
 
 | Thema | Datenbank | Quiz Engine v1 | Anpassung |
 |---|---|---|---|
-| Antworten pro Frage | `answer_count` 4, 6 oder 8 | 2–4 | Engine: 6 und 8 Kacheln ergänzen; Frage mit 2 Antworten (Richtig/Falsch) in der DB erlauben oder als 4 speichern – **Entscheidung nötig** |
-| Mehrere richtige Antworten | `is_correct` pro Antwort möglich | genau eine | Prüfung „genau eine richtige Antwort“ per Constraint/Trigger oder Engine erweitern – **Entscheidung nötig** |
+| Antworten pro Frage | `answer_count` 2, 4, 6 oder 8 | 2–4 | **Entschieden 01.12.2026:** 2 Antworten (z. B. Richtig/Falsch) erlaubt, DB-Constraint erweitert. Engine: 6 und 8 Kacheln ergänzen |
+| Richtige Antworten | genau eine je Frage | genau eine | **Entschieden 01.12.2026:** genau eine richtige Antwort. DB: eindeutiger Teilindex (höchstens eine), RPC `save_own_quiz` prüft mindestens eine |
 | Zeit pro Frage | `time_seconds` je Frage, sonst `quiz_settings` | eine Zeit pro Spiel | Engine übernimmt Zeit je Frage |
 | Punkte | `points` je Frage, Speed-Bonus in Settings | 500–1000 je nach Zeit | Engine: `points` als Höchstwert, Bonus nach Setting |
 | Schwierigkeit | `difficulty` je Frage, `active_rooms.difficulty` | keine | Engine filtert Fragen nach gewählter Schwierigkeit |
@@ -194,7 +194,7 @@ Regeln:
 
 | Schritt | Inhalt | Phase |
 |---|---|---|
-| 1 | Entscheidungen klären (2 Antworten, mehrere richtige), RLS-Regeln, Schutz-Trigger, RPCs `get_quiz_for_play` und `save_own_quiz` in **DEV**, Sicherheitstests (Eigentümer, Fremde, Schüler, anonym) | VII |
+| 1 | ~~Entscheidungen klären~~ (erledigt 01.12.), RLS-Regeln, Schutz-Trigger, RPCs `get_quiz_for_play` und `save_own_quiz` in **DEV**, Sicherheitstests (Eigentümer, Fremde, Schüler, anonym) | VII |
 | 2 | Quiz Engine: `/launch` nimmt `quiz_id`, lädt per RPC; Dateien in `quizze/` bleiben als Fallback für lokale Tests | VII |
 | 3 | Vorhandene JSON-Quizze einmalig in `games`/`quiz_questions`/`quiz_answers` importieren (Eigentümer: Oktay Öztürk) | VII |
 | 4 | LernArena-Oberfläche: Meine Quizze (anlegen, bearbeiten, löschen, kopieren, teilen) | VIII / XI |
