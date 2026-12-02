@@ -18,6 +18,8 @@ BASE = Path(__file__).parent
 # ---------------------------------------------------------------- Quizze laden
 QUIZ_DIR = BASE / 'quizze'
 IMAGE_DIR = QUIZ_DIR / 'bilder'
+STUFEN = ('leicht', 'mittel', 'schwer')
+LEVELS = ('gemischt',) + STUFEN
 IMAGE_NAME = re.compile(r'^[A-Za-z0-9_.-]{1,80}\.(png|jpg|jpeg|webp|svg)$')
 
 def load_quizzes():
@@ -37,7 +39,8 @@ def load_quizzes():
                   and (q.get('bild') is None or (isinstance(q['bild'], str) and IMAGE_NAME.match(q['bild']))))
             if ok:
                 fragen.append({'frage': q['frage'].strip(), 'antworten': [a.strip() for a in q['antworten']],
-                               'richtig': q['richtig'], 'bild': q.get('bild')})
+                               'richtig': q['richtig'], 'bild': q.get('bild'),
+                               'stufe': q.get('stufe') if q.get('stufe') in STUFEN else None})
             else:
                 print(f'Hinweis: {f.name}, Frage {i} hat ein ungültiges Format und wird übersprungen.', flush=True)
         if fragen:
@@ -61,7 +64,8 @@ def validate_quiz(data):
         if len(keep) < 2: raise ValueError(f'Frage {i}: Mindestens zwei Antworten eingeben.')
         bild = q.get('bild') or None
         if bild is not None and not (isinstance(bild, str) and IMAGE_NAME.match(bild)): bild = None
-        fragen.append({'frage': frage, 'antworten': [antworten[j] for j in keep], 'richtig': keep.index(richtig), 'bild': bild})
+        stufe = q.get('stufe') if q.get('stufe') in STUFEN else None
+        fragen.append({'frage': frage, 'antworten': [antworten[j] for j in keep], 'richtig': keep.index(richtig), 'bild': bild, 'stufe': stufe})
     if not fragen: raise ValueError('Das Quiz braucht mindestens eine Frage.')
     if len(fragen) > 200: raise ValueError('Höchstens 200 Fragen.')
     return {'titel': titel, 'klasse': klasse, 'fragen': fragen}
@@ -78,6 +82,7 @@ def quiz_file_content(q):
     for f in q['fragen']:
         item = {'frage': f['frage'], 'antworten': f['antworten'], 'richtig': f['richtig']}
         if f.get('bild'): item['bild'] = f['bild']
+        if f.get('stufe'): item['stufe'] = f['stufe']
         out['fragen'].append(item)
     return json.dumps(out, ensure_ascii=False, indent=1) + '\n'
 
@@ -193,9 +198,22 @@ def active(v, now=None):
     """Spieler zählt für 'alle haben geantwortet', wenn er verbunden ist und nicht auf die nächste Frage wartet."""
     return v.get('ok') and not v.get('waiting') and (now or time.monotonic()) - v['last_seen'] <= PLAYER_TIMEOUT
 
-def build_questions(quiz_id, count):
+def build_questions(quiz_id, count, level='gemischt'):
+    """Wählt Fragen zufällig aus. 'gemischt' verteilt die Fragen möglichst gleichmäßig auf die Stufen."""
     pool = QUIZZES[quiz_id]['fragen']
-    chosen = random.sample(pool, len(pool) if count == 0 else min(count, len(pool)))
+    if level in STUFEN and any(q['stufe'] == level for q in pool):
+        pool = [q for q in pool if q['stufe'] == level]
+    n = len(pool) if count == 0 else min(count, len(pool))
+    groups = [g for g in ([q for q in pool if q['stufe'] == st] for st in STUFEN + (None,)) if g]
+    if level == 'gemischt' and len(groups) > 1 and n < len(pool):
+        for g in groups: random.shuffle(g)
+        chosen = []
+        while len(chosen) < n:                 # reihum aus jeder Stufe eine Frage
+            for g in groups:
+                if g and len(chosen) < n: chosen.append(g.pop())
+        random.shuffle(chosen)
+    else:
+        chosen = random.sample(pool, n)
     result = []
     for q in chosen:                      # Antworten mischen, richtige Antwort mitführen
         order = list(range(len(q['antworten']))); random.shuffle(order)
@@ -318,7 +336,8 @@ class Handler(BaseHTTPRequestHandler):
             remaining=max(0, frozen if paused else end - now),
             correct=q['richtig'] if q and show_result else None,
             canEdit=bool(is_teacher and editor), quiz=quiz, quizTitle=QUIZZES[quiz]['titel'] if quiz in QUIZZES else '',
-            quizzes=[{'id': k, 'titel': v['titel'], 'klasse': v['klasse'], 'anzahl': len(v['fragen'])} for k, v in QUIZZES.items()] if is_teacher and phase == 'lobby' else []))
+            quizzes=[{'id': k, 'titel': v['titel'], 'klasse': v['klasse'], 'anzahl': len(v['fragen']),
+                      'stufen': {st: sum(1 for f in v['fragen'] if f['stufe'] == st) for st in STUFEN}} for k, v in QUIZZES.items()] if is_teacher and phase == 'lobby' else []))
 
     def do_POST(self):
         if self.path == '/launch': return self.launch()
@@ -404,9 +423,9 @@ class Handler(BaseHTTPRequestHandler):
                         if not v.get('ok'): v['ok'] = True; v['waiting'] = v['waiting'] and phase != 'question'
                 elif a == 'start' and phase == 'lobby':
                     assert any(v.get('ok') for v in players.values()), 'Bitte zuerst mindestens einen Teilnehmer zulassen.'
-                    qz = d.get('quiz'); count = d.get('count'); dur = d.get('duration')
-                    assert qz in QUIZZES and count in COUNTS and dur in DURATIONS, 'Ungültige Einstellungen.'
-                    quiz = qz; duration = dur; questions = build_questions(qz, count); idx = 0; roundid += 1; begin()
+                    qz = d.get('quiz'); count = d.get('count'); dur = d.get('duration'); level = d.get('level') or 'gemischt'
+                    assert qz in QUIZZES and count in COUNTS and dur in DURATIONS and level in LEVELS, 'Ungültige Einstellungen.'
+                    quiz = qz; duration = dur; questions = build_questions(qz, count, level); idx = 0; roundid += 1; begin()
                 elif (a == 'again' and phase == 'finished') or (a == 'restart' and phase in ('question', 'result', 'finished')):
                     idx = 0; phase = 'lobby'; paused = False; frozen = 0; end = 0; roundid += 1
                     for v in players.values(): v['score'] = 0; v['answer'] = None; v['waiting'] = False

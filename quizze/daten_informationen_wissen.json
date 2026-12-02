@@ -1,0 +1,670 @@
+{
+ "titel": "Daten, Informationen, Wissen",
+ "klasse": "6",
+ "fragen": [
+  {
+   "stufe": "leicht",
+   "bild": "diw_zahl25.svg",
+   "frage": "Was ist das?",
+   "antworten": [
+    "Daten",
+    "Information",
+    "Wissen"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "leicht",
+   "bild": "diw_thermo25.svg",
+   "frage": "Was ist das?",
+   "antworten": [
+    "Daten",
+    "Information",
+    "Wissen"
+   ],
+   "richtig": 1
+  },
+  {
+   "stufe": "leicht",
+   "bild": "diw_wort_rot.svg",
+   "frage": "Was ist das?",
+   "antworten": [
+    "Daten",
+    "Information",
+    "Wissen"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "leicht",
+   "bild": "diw_ampel_satz.svg",
+   "frage": "Was ist das?",
+   "antworten": [
+    "Daten",
+    "Information",
+    "Wissen"
+   ],
+   "richtig": 1
+  },
+  {
+   "stufe": "leicht",
+   "bild": "diw_ampel_wissen.svg",
+   "frage": "Was ist das?",
+   "antworten": [
+    "Daten",
+    "Information",
+    "Wissen"
+   ],
+   "richtig": 2
+  },
+  {
+   "stufe": "leicht",
+   "bild": "diw_zahl745.svg",
+   "frage": "Was ist das?",
+   "antworten": [
+    "Daten",
+    "Information",
+    "Wissen"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "leicht",
+   "bild": "diw_bus_info.svg",
+   "frage": "Was ist das?",
+   "antworten": [
+    "Daten",
+    "Information",
+    "Wissen"
+   ],
+   "richtig": 1
+  },
+  {
+   "stufe": "leicht",
+   "bild": "diw_bus_wissen.svg",
+   "frage": "Was ist das?",
+   "antworten": [
+    "Daten",
+    "Information",
+    "Wissen"
+   ],
+   "richtig": 2
+  },
+  {
+   "stufe": "leicht",
+   "bild": "diw_wort_mo.svg",
+   "frage": "Was ist das?",
+   "antworten": [
+    "Daten",
+    "Information",
+    "Wissen"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "leicht",
+   "bild": "diw_kalender_info.svg",
+   "frage": "Was ist das?",
+   "antworten": [
+    "Daten",
+    "Information",
+    "Wissen"
+   ],
+   "richtig": 1
+  },
+  {
+   "stufe": "leicht",
+   "bild": "diw_zahl5.svg",
+   "frage": "Was ist das?",
+   "antworten": [
+    "Daten",
+    "Information",
+    "Wissen"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "leicht",
+   "bild": "diw_heft_info.svg",
+   "frage": "Was ist das?",
+   "antworten": [
+    "Daten",
+    "Information",
+    "Wissen"
+   ],
+   "richtig": 1
+  },
+  {
+   "stufe": "leicht",
+   "bild": "diw_regen_wissen.svg",
+   "frage": "Was ist das?",
+   "antworten": [
+    "Daten",
+    "Information",
+    "Wissen"
+   ],
+   "richtig": 2
+  },
+  {
+   "stufe": "leicht",
+   "bild": "diw_tor_info.svg",
+   "frage": "Was ist das?",
+   "antworten": [
+    "Daten",
+    "Information",
+    "Wissen"
+   ],
+   "richtig": 1
+  },
+  {
+   "stufe": "leicht",
+   "bild": "diw_binaer.svg",
+   "frage": "Was ist das?",
+   "antworten": [
+    "Daten",
+    "Information",
+    "Wissen"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "leicht",
+   "bild": "diw_akku_wissen.svg",
+   "frage": "Was ist das?",
+   "antworten": [
+    "Daten",
+    "Information",
+    "Wissen"
+   ],
+   "richtig": 2
+  },
+  {
+   "stufe": "leicht",
+   "bild": "diw_was_daten.svg",
+   "frage": "Was sind Daten?",
+   "antworten": [
+    "Zeichen ohne Bedeutung",
+    "Daten mit Bedeutung",
+    "Ich handle danach."
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "leicht",
+   "bild": "diw_was_info.svg",
+   "frage": "Was ist eine Information?",
+   "antworten": [
+    "Daten mit Bedeutung",
+    "Eine Zahl allein",
+    "Ein leeres Blatt"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "leicht",
+   "bild": "diw_pause_wissen.svg",
+   "frage": "Was ist das?",
+   "antworten": [
+    "Daten",
+    "Information",
+    "Wissen"
+   ],
+   "richtig": 2
+  },
+  {
+   "stufe": "leicht",
+   "bild": "diw_jacke_wissen.svg",
+   "frage": "Was ist das?",
+   "antworten": [
+    "Daten",
+    "Information",
+    "Wissen"
+   ],
+   "richtig": 2
+  },
+  {
+   "stufe": "mittel",
+   "bild": "diw_umfrage.svg",
+   "frage": "Wie sammelt das Kind Daten?",
+   "antworten": [
+    "Umfrage",
+    "Beobachtung",
+    "Datenbank"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "mittel",
+   "bild": "diw_akku5.svg",
+   "frage": "Was ist Wissen?",
+   "antworten": [
+    "5",
+    "Der Akku hat 5 %.",
+    "Ich lade das Handy auf."
+   ],
+   "richtig": 2
+  },
+  {
+   "stufe": "mittel",
+   "bild": "diw_reihenfolge.svg",
+   "frage": "Welche Reihenfolge stimmt?",
+   "antworten": [
+    "Daten → Information → Wissen",
+    "Wissen → Daten → Information",
+    "Information → Wissen → Daten"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "mittel",
+   "bild": "diw_beobachtung_vogel.svg",
+   "frage": "Wie sammelt das Kind Daten?",
+   "antworten": [
+    "Beobachtung",
+    "Umfrage",
+    "Datenbank"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "mittel",
+   "bild": "diw_datenbank_buecher.svg",
+   "frage": "Wo sind diese Daten gespeichert?",
+   "antworten": [
+    "In einer Datenbank",
+    "In einer Umfrage",
+    "In einer Beobachtung"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "mittel",
+   "bild": "diw_was_fehlt.svg",
+   "frage": "Was fehlt in der Mitte?",
+   "antworten": [
+    "25 °C heute",
+    "Rot",
+    "Montag"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "mittel",
+   "bild": "diw_regen_app.svg",
+   "frage": "Was ist Wissen?",
+   "antworten": [
+    "90",
+    "Morgen regnet es.",
+    "Ich nehme den Schirm mit."
+   ],
+   "richtig": 2
+  },
+  {
+   "stufe": "mittel",
+   "bild": "diw_ampel_info.svg",
+   "frage": "Was ist eine Information?",
+   "antworten": [
+    "Rot",
+    "Die Ampel ist rot.",
+    "Ich bleibe stehen."
+   ],
+   "richtig": 1
+  },
+  {
+   "stufe": "mittel",
+   "bild": "diw_messen_hof.svg",
+   "frage": "Wie sammelt das Kind Daten?",
+   "antworten": [
+    "Beobachtung",
+    "Umfrage",
+    "Datenbank"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "mittel",
+   "bild": "diw_datenbank_noten.svg",
+   "frage": "Wo sind diese Daten gespeichert?",
+   "antworten": [
+    "In einer Datenbank",
+    "In einer Umfrage",
+    "Auf einem Zettel"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "mittel",
+   "bild": "diw_umfrage_schulweg.svg",
+   "frage": "Wie sammelt das Kind Daten?",
+   "antworten": [
+    "Umfrage",
+    "Beobachtung",
+    "Datenbank"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "mittel",
+   "bild": "diw_daten_zu_info.svg",
+   "frage": "Was passiert hier?",
+   "antworten": [
+    "Daten werden zu Information.",
+    "Wissen wird zu Daten.",
+    "Daten werden gelöscht."
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "mittel",
+   "bild": "diw_wissen_braucht.svg",
+   "frage": "Was brauchst du für Wissen?",
+   "antworten": [
+    "Information verstehen und nutzen",
+    "Nur viele Zahlen",
+    "Nur einen Computer"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "mittel",
+   "bild": "diw_busplan.svg",
+   "frage": "Was ist Wissen?",
+   "antworten": [
+    "7:45",
+    "Der Bus kommt um 7:45.",
+    "Ich gehe um 7:35 los."
+   ],
+   "richtig": 2
+  },
+  {
+   "stufe": "mittel",
+   "bild": "diw_heft_daten.svg",
+   "frage": "Was sind Daten?",
+   "antworten": [
+    "5",
+    "Das Heft kostet 5 €.",
+    "Ich kaufe das Heft."
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "mittel",
+   "bild": "diw_autos_zaehlen.svg",
+   "frage": "Kinder zählen Autos. Was machen sie?",
+   "antworten": [
+    "Beobachtung",
+    "Umfrage",
+    "Datenbank"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "mittel",
+   "bild": "diw_obst_diagramm.svg",
+   "frage": "Welches Obst mögen die meisten?",
+   "antworten": [
+    "Erdbeere",
+    "Apfel",
+    "Banane",
+    "Kiwi"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "mittel",
+   "bild": "diw_tor_wissen.svg",
+   "frage": "Was ist Wissen?",
+   "antworten": [
+    "3 : 0",
+    "Team A hat 3:0 gewonnen.",
+    "Wir feiern den Sieg."
+   ],
+   "richtig": 2
+  },
+  {
+   "stufe": "mittel",
+   "bild": "diw_montag_wissen.svg",
+   "frage": "Was ist Wissen?",
+   "antworten": [
+    "Mo",
+    "Morgen ist Montag.",
+    "Ich packe die Schultasche."
+   ],
+   "richtig": 2
+  },
+  {
+   "stufe": "mittel",
+   "bild": "diw_bedeutung25.svg",
+   "frage": "Was macht aus 25 eine Information?",
+   "antworten": [
+    "Die Bedeutung: 25 °C heute",
+    "Die Farbe der Zahl",
+    "Die Schriftart"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "schwer",
+   "bild": "diw_diagramm_temp.svg",
+   "frage": "Welcher Tag war am kältesten?",
+   "antworten": [
+    "Montag",
+    "Mittwoch",
+    "Freitag",
+    "Dienstag"
+   ],
+   "richtig": 2
+  },
+  {
+   "stufe": "schwer",
+   "bild": "diw_tv_wetter.svg",
+   "frage": "Welche Daten sind das?",
+   "antworten": [
+    "Primäre Daten",
+    "Sekundäre Daten"
+   ],
+   "richtig": 1
+  },
+  {
+   "stufe": "schwer",
+   "bild": "diw_diagramm_temp.svg",
+   "frage": "Wie warm war es am Mittwoch?",
+   "antworten": [
+    "17 °C",
+    "18 °C",
+    "20 °C",
+    "14 °C"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "schwer",
+   "bild": "diw_diagramm_temp.svg",
+   "frage": "Welcher Tag war am wärmsten?",
+   "antworten": [
+    "Donnerstag",
+    "Dienstag",
+    "Montag",
+    "Freitag"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "schwer",
+   "bild": "diw_selbst_messen.svg",
+   "frage": "Das Kind misst selbst. Welche Daten sind das?",
+   "antworten": [
+    "Primäre Daten",
+    "Sekundäre Daten"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "schwer",
+   "bild": "diw_zeitung.svg",
+   "frage": "Welche Daten sind das?",
+   "antworten": [
+    "Sekundäre Daten",
+    "Primäre Daten"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "schwer",
+   "bild": "diw_klasse_fragen.svg",
+   "frage": "Ich frage meine Klasse. Welche Daten sind das?",
+   "antworten": [
+    "Primäre Daten",
+    "Sekundäre Daten"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "schwer",
+   "bild": "diw_internet.svg",
+   "frage": "Daten aus dem Internet. Welche Daten sind das?",
+   "antworten": [
+    "Sekundäre Daten",
+    "Primäre Daten"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "schwer",
+   "bild": "diw_obst_diagramm.svg",
+   "frage": "Wie viele Kinder mögen Bananen?",
+   "antworten": [
+    "5",
+    "8",
+    "10",
+    "2"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "schwer",
+   "bild": "diw_obst_diagramm.svg",
+   "frage": "Wie viele Kinder wurden gefragt?",
+   "antworten": [
+    "25",
+    "10",
+    "4",
+    "20"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "schwer",
+   "bild": "diw_kalt_wissen.svg",
+   "frage": "Was ist Wissen?",
+   "antworten": [
+    "-5",
+    "Es ist -5 °C.",
+    "Ich ziehe eine Mütze an."
+   ],
+   "richtig": 2
+  },
+  {
+   "stufe": "schwer",
+   "bild": "diw_wetterwoche.svg",
+   "frage": "An welchem Tag brauchst du einen Schirm?",
+   "antworten": [
+    "Mittwoch",
+    "Montag",
+    "Dienstag",
+    "Donnerstag"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "schwer",
+   "bild": "diw_satz_info.svg",
+   "frage": "Welcher Satz ist eine Information?",
+   "antworten": [
+    "Heute ist es 16 °C.",
+    "16",
+    "Ich brauche keine Jacke."
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "schwer",
+   "bild": "diw_reihenfolge_regen.svg",
+   "frage": "Welche Reihenfolge stimmt?",
+   "antworten": [
+    "B → C → A",
+    "A → B → C",
+    "C → A → B",
+    "C → B → A"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "schwer",
+   "bild": "diw_ist_wissen.svg",
+   "frage": "Ist „25 °C heute“ schon Wissen?",
+   "antworten": [
+    "Nein, es ist eine Information.",
+    "Ja, immer.",
+    "Nein, es sind Daten."
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "schwer",
+   "bild": "diw_bus_rechnen.svg",
+   "frage": "Bus um 7:45. Der Weg dauert 10 Minuten. Wann gehst du los?",
+   "antworten": [
+    "7:35",
+    "7:45",
+    "7:55",
+    "7:30"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "schwer",
+   "bild": "diw_geld_wissen.svg",
+   "frage": "Du hast 3 €. Was ist Wissen?",
+   "antworten": [
+    "Ich kann das Heft nicht kaufen.",
+    "Ich kaufe zwei Hefte.",
+    "Das Heft ist kostenlos."
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "schwer",
+   "bild": "diw_eigene_beobachtung.svg",
+   "frage": "Ich zähle selbst die Vögel. Welche Daten sind das?",
+   "antworten": [
+    "Primäre Daten",
+    "Sekundäre Daten"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "schwer",
+   "bild": "diw_noten_finden.svg",
+   "frage": "Wo findest du alle Noten am schnellsten?",
+   "antworten": [
+    "In der Datenbank",
+    "Mit einer Umfrage",
+    "Mit einer Beobachtung"
+   ],
+   "richtig": 0
+  },
+  {
+   "stufe": "schwer",
+   "bild": "diw_schulweg_diagramm.svg",
+   "frage": "Wie viele Kinder fahren Bus oder Fahrrad?",
+   "antworten": [
+    "18",
+    "12",
+    "6",
+    "25"
+   ],
+   "richtig": 0
+  }
+ ]
+}
