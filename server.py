@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit, parse_qs, unquote
+from urllib.parse import urlsplit, parse_qs, unquote, quote
 from pathlib import Path
 import json, time, secrets, threading, argparse, random, os, re, uuid, base64, unicodedata
 
@@ -287,11 +287,15 @@ class Handler(BaseHTTPRequestHandler):
             if not IMAGE_NAME.match(name) or not (IMAGE_DIR / name).is_file(): return self.reply({}, 404)
             ext = name.rsplit('.', 1)[1].lower()
             return self.send_file(IMAGE_DIR / name, {'png': 'image/png', 'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'webp': 'image/webp', 'svg': 'image/svg+xml'}[ext])
+        raum = q.get('raum', [''])[0]
+        if u.path == '/lehrer' and raum and raum in rooms: return self.reply(PAGE, html=True)   # laufender Raum (z. B. nach F5)
         if u.path == '/lehrer' and key in ENTRY_KEYS:
+            # Lehrerlink: neuen Raum öffnen. Der Lehrerschlüssel bleibt in der Adresse, damit ein Lesezeichen
+            # auch nach dem Schließen des Browsers funktioniert (alter Raum -> automatisch neuer Raum).
             with lock:
                 try: k = new_room(ENTRY_KEYS[key])
                 except ValueError as e: return self.reply('<h1>' + str(e) + '</h1>', 503, html=True)
-            self.send_response(303); self.send_header('Location', '/lehrer?key=' + k); self.send_header('Cache-Control', 'no-store')
+            self.send_response(303); self.send_header('Location', '/lehrer?key=' + quote(key) + '&raum=' + k); self.send_header('Cache-Control', 'no-store')
             self.send_header('Content-Length', '0'); self.end_headers(); return
         if u.path == '/lehrer' and key not in rooms:
             return self.reply('<meta charset="utf-8"><body style="font:20px Arial;padding:30px"><h1>Spielraum beendet</h1><p>Dieser Spielraum ist geschlossen. Bitte öffne deinen Lehrerlink erneut, dann bekommst du einen neuen Raum.</p></body>', 403, html=True)
