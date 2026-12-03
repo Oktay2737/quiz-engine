@@ -370,7 +370,9 @@ class Handler(BaseHTTPRequestHandler):
         device = d.get('device'); assert isinstance(device, str) and len(device) == 48, 'Browserkennung fehlt.'
         now = time.monotonic()
         # Wiedereinstieg: gleicher Browser, oder gleicher Name nach Verbindungsabbruch -> Punkte bleiben erhalten.
-        old = next((t for t, v in players.items() if v.get('device') == device), None)
+        # Wichtig: gleicher Browser zählt nur bei gleichem Namen als Wiedereinstieg. In Schulen teilen sich
+        # mehrere Rechner oft ein Benutzerkonto und damit dieselbe Browserkennung.
+        old = next((t for t, v in players.items() if v.get('device') == device and v['name'].casefold() == name.casefold()), None)
         if old is None:
             old = next((t for t, v in players.items() if v['name'].casefold() == name.casefold() and now - v['last_seen'] > REJOIN_AFTER), None)
         if any(v['name'].casefold() == name.casefold() for t, v in players.items() if t != old):
@@ -378,7 +380,6 @@ class Handler(BaseHTTPRequestHandler):
         t = secrets.token_urlsafe(24)
         if old is not None:
             v = players.pop(old)
-            if v['name'] != name: v['ok'] = False      # neuer Name muss neu freigegeben werden
             v.update(name=name, device=device, last_seen=now)
             if phase == 'question' and v['answer'] is None: v['waiting'] = False
             players[t] = v
