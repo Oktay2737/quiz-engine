@@ -139,7 +139,7 @@ players = {}; rejected = {}; phase = 'lobby'; idx = 0; end = 0
 quiz = FIRST_QUIZ; questions = []; duration = 20; roundid = 0; paused = False; frozen = 0; distribution = []
 teacher_last_seen = None; teacher_left_at = None
 RESULT_TIME = 10; PLAYER_TIMEOUT = 15; TEACHER_TIMEOUT = 25; TEACHER_CLOSE_GRACE = 8; REJOIN_AFTER = 6
-NAME_OK = re.compile(r'^[^\W_][\w .-]{0,14}[^\W_]$')
+NAME_OK = re.compile(r'^[^\W_][\w .-]{0,10}[^\W_]$')   # 2–12 Zeichen
 PAGE = (BASE / 'static' / 'spiel.html').read_text(encoding='utf8')
 
 # All room state is switched only while holding the shared lock.
@@ -330,7 +330,7 @@ class Handler(BaseHTTPRequestHandler):
         show_result = phase in ('result', 'finished')
         self.reply(dict(
             phase=phase, roundid=roundid, total=len(questions), idx=idx, pin=pin if is_teacher else '', players=roster,
-            valid=me is not None, mine=me['answer'] if me else None, pendingMe=bool(me and not me.get('ok')), rejected=was_rejected, pending=pending,
+            valid=me is not None, myName=me['name'] if me else '', mine=me['answer'] if me else None, pendingMe=bool(me and not me.get('ok')), rejected=was_rejected, pending=pending,
             answered=sum(v['answer'] is not None for v in players.values() if active(v, now)),
             eligible=sum(active(v, now) for v in players.values()),
             waiting=bool(me and me.get('waiting')),
@@ -366,7 +366,7 @@ class Handler(BaseHTTPRequestHandler):
     def join(self, d):
         name = ' '.join(str(d.get('name', '')).split())
         assert phase in ('lobby', 'question', 'result') and d.get('pin') == pin, 'Spiel-PIN ungültig.'
-        assert NAME_OK.match(name), 'Spitzname: 2 bis 16 Buchstaben oder Ziffern, keine Emojis.'
+        assert NAME_OK.match(name), 'Spitzname: 2 bis 12 Buchstaben oder Ziffern, keine Emojis.'
         device = d.get('device'); assert isinstance(device, str) and len(device) == 48, 'Browserkennung fehlt.'
         now = time.monotonic()
         # Wiedereinstieg: gleicher Browser, oder gleicher Name nach Verbindungsabbruch -> Punkte bleiben erhalten.
