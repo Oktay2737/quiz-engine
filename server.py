@@ -198,6 +198,11 @@ def active(v, now=None):
     """Spieler zählt für 'alle haben geantwortet', wenn er verbunden ist und nicht auf die nächste Frage wartet."""
     return v.get('ok') and not v.get('waiting') and (now or time.monotonic()) - v['last_seen'] <= PLAYER_TIMEOUT
 
+def set_away(v, away):
+    """Merkt, ob ein Schüler das Spielfenster verlassen hat. Gezählt wird nur während eines laufenden Spiels."""
+    if away and not v.get('away') and phase in ('question', 'result'): v['left'] = v.get('left', 0) + 1
+    v['away'] = away
+
 def build_questions(quiz_id, count, level='gemischt'):
     """Wählt Fragen zufällig aus. 'gemischt' verteilt die Fragen möglichst gleichmäßig auf die Stufen."""
     pool = QUIZZES[quiz_id]['fragen']
@@ -314,7 +319,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(dict(phase='lobby', roundid=0, total=0, idx=0, pin='', players=[], valid=False, mine=None, answered=0, eligible=0,
                                        waiting=False, distribution=[], question='', answers=[], image=None, paused=False, timerTotal=20, remaining=0,
                                        correct=None, quizTitle='', quizzes=[], quiz=''))
-            with room_context(room): return self.room_state(key, token)
+            with room_context(room):
+                me = players.get(token)
+                if me and q.get('away', [''])[0] in ('0', '1'): set_away(me, q['away'][0] == '1')
+                return self.room_state(key, token)
 
     def room_state(self, key, token):
         global teacher_last_seen, teacher_left_at
@@ -324,7 +332,7 @@ class Handler(BaseHTTPRequestHandler):
         else: was_rejected = False
         is_teacher = key == admin
         if is_teacher: teacher_last_seen = now; teacher_left_at = None; pending_rooms.pop(key, None)
-        roster = sorted([{'name': v['name'], 'score': v['score'], 'online': now - v['last_seen'] <= PLAYER_TIMEOUT} for v in players.values() if v.get('ok')], key=lambda x: -x['score'])
+        roster = sorted([{'name': v['name'], 'score': v['score'], 'online': now - v['last_seen'] <= PLAYER_TIMEOUT, 'away': bool(v.get('away')), 'left': v.get('left', 0)} for v in players.values() if v.get('ok')], key=lambda x: -x['score'])
         pending = [{'id': v['id'], 'name': v['name']} for v in players.values() if not v.get('ok')] if is_teacher else []
         q = questions[idx] if questions and phase != 'lobby' else None
         show_result = phase in ('result', 'finished')
@@ -395,6 +403,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             tick()
             if a == 'save_quiz': return self.save_quiz(d)
+            if a == 'focus':                      # Schüler hat das Spielfenster verlassen / ist zurück
+                v = players.get(d.get('token'))
+                if v: set_away(v, bool(d.get('away'))); v['last_seen'] = time.monotonic()
+                return self.reply({'ok': True})
             if a == 'leave':
                 v = players.get(d.get('token'))
                 if v: v['last_seen'] = 0 if phase != 'lobby' else v['last_seen']
@@ -430,7 +442,10 @@ class Handler(BaseHTTPRequestHandler):
                     assert any(v.get('ok') for v in players.values()), 'Bitte zuerst mindestens einen Teilnehmer zulassen.'
                     qz = d.get('quiz'); count = d.get('count'); dur = d.get('duration'); level = d.get('level') or 'gemischt'
                     assert qz in QUIZZES and count in COUNTS and dur in DURATIONS and level in LEVELS, 'Ungültige Einstellungen.'
-                    quiz = qz; duration = dur; questions = build_questions(qz, count, level); idx = 0; roundid += 1; begin()
+                    quiz = qz; duration = dur; questions = build_questions(qz, count, level); idx = 0;
+                    roundid += 1
+                    for v in players.values(): v['left'] = 0
+                    begin()
                 elif (a == 'again' and phase == 'finished') or (a == 'restart' and phase in ('question', 'result', 'finished')):
                     idx = 0; phase = 'lobby'; paused = False; frozen = 0; end = 0; roundid += 1
                     for v in players.values(): v['score'] = 0; v['answer'] = None; v['waiting'] = False
