@@ -143,6 +143,10 @@ RESULT_TIME = 10; PLAYER_TIMEOUT = 15; TEACHER_TIMEOUT = 25; TEACHER_CLOSE_GRACE
 LOBBY_TIMEOUT = 60   # Warteraum: erst nach 60 s ohne Verbindung entfernen (langsame Schulrechner)
 NAME_OK = re.compile(r'^[^\W_][\w .-]{0,10}[^\W_]$')   # 2–12 Zeichen
 PAGE = (BASE / 'static' / 'spiel.html').read_text(encoding='utf8')
+# Avatare (selbst gezeichnete SVGs). Jeder Avatar darf in einem Raum nur einmal vergeben sein.
+AVATARS = json.loads((BASE / 'static' / 'avatare.json').read_text(encoding='utf8'))
+AVATAR_IDS = [a['id'] for a in AVATARS]
+PAGE = PAGE.replace('/*AVATARE*/', 'const AVATARS=' + json.dumps(AVATARS, ensure_ascii=False) + ';')
 
 # All room state is switched only while holding the shared lock.
 ROOM_FIELDS = 'pin admin editor players rejected phase idx end quiz questions duration roundid paused frozen distribution teacher_last_seen teacher_left_at'.split()
@@ -315,6 +319,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply('<meta charset="utf-8"><body style="font:20px Arial;padding:30px"><h1>Spielraum beendet</h1><p>Dieser Spielraum ist geschlossen. Bitte öffne deinen Lehrerlink erneut, dann bekommst du einen neuen Raum.</p></body>', 403, html=True)
         if u.path in ('/', '/schueler', '/lehrer'): return self.reply(PAGE, html=True)
         if u.path == '/health': return self.reply({'ok': True, 'quizze': len(QUIZZES)})
+        if u.path == '/avatars':
+            p = q.get('pin', [''])[0]
+            with lock:
+                r = next((r for r in rooms.values() if r['pin'] == p), None)
+                return self.reply({'taken': sorted({v.get('avatar') for v in r['players'].values()} - {None, ''}) if r else []})
         if u.path == '/quiz':
             with lock:
                 if key not in rooms or not rooms[key]['editor']: return self.reply({'error': 'Keine Berechtigung.'}, 403)
@@ -342,13 +351,13 @@ class Handler(BaseHTTPRequestHandler):
         else: was_rejected = False
         is_teacher = key == admin
         if is_teacher: teacher_last_seen = now; teacher_left_at = None; pending_rooms.pop(key, None)
-        roster = sorted([{'id': v['id'], 'name': v['name'], 'score': v['score'], 'status': player_status(v, now), 'left': v.get('left', 0)} for v in players.values() if v.get('ok')], key=lambda x: -x['score'])
-        pending = [{'id': v['id'], 'name': v['name']} for v in players.values() if not v.get('ok')] if is_teacher else []
+        roster = sorted([{'id': v['id'], 'name': v['name'], 'avatar': v.get('avatar', ''), 'score': v['score'], 'status': player_status(v, now), 'left': v.get('left', 0)} for v in players.values() if v.get('ok')], key=lambda x: -x['score'])
+        pending = [{'id': v['id'], 'name': v['name'], 'avatar': v.get('avatar', '')} for v in players.values() if not v.get('ok')] if is_teacher else []
         q = questions[idx] if questions and phase != 'lobby' else None
         show_result = phase in ('result', 'finished')
         self.reply(dict(
             phase=phase, roundid=roundid, total=len(questions), idx=idx, pin=pin if is_teacher else '', players=roster,
-            valid=me is not None, myName=me['name'] if me else '', mine=me['answer'] if me else None, pendingMe=bool(me and not me.get('ok')), rejected=was_rejected, pending=pending,
+            valid=me is not None, myName=me['name'] if me else '', myAvatar=me.get('avatar', '') if me else '', mine=me['answer'] if me else None, pendingMe=bool(me and not me.get('ok')), rejected=was_rejected, pending=pending,
             answered=sum(v['answer'] is not None for v in players.values() if active(v, now)),
             eligible=sum(active(v, now) for v in players.values()),
             waiting=bool(me and me.get('waiting')),
@@ -395,9 +404,17 @@ class Handler(BaseHTTPRequestHandler):
             old = next((t for t, v in players.items() if v['name'].casefold() == name.casefold() and now - v['last_seen'] > REJOIN_AFTER), None)
         if any(v['name'].casefold() == name.casefold() for t, v in players.items() if t != old):
             raise AssertionError('Name bereits vergeben.')
+        av = d.get('avatar') or ''
+        assert av == '' or av in AVATAR_IDS, 'Unbekannter Avatar.'
+        taken = {v.get('avatar') for t, v in players.items() if t != old}
+        if old is not None and not av: av = players[old].get('avatar', '')
+        if av and av in taken: raise AssertionError('Dieser Avatar ist schon vergeben. Bitte wähle einen anderen.')
+        if not av:
+            free = [a for a in AVATAR_IDS if a not in taken]
+            av = random.choice(free or AVATAR_IDS)
         t = secrets.token_urlsafe(24)
         if old is not None:
-            v = players.pop(old)
+            v = players.pop(old); v['avatar'] = av
             v.update(name=name, device=device, last_seen=now)
             if phase == 'question' and v['answer'] is None: v['waiting'] = False
             players[t] = v
@@ -405,7 +422,7 @@ class Handler(BaseHTTPRequestHandler):
             assert len(players) < 60, 'Spiel voll.'
             # Nachzügler dürfen sofort mitspielen, wenn die Frage noch läuft.
             players[t] = {'id': secrets.token_hex(6), 'name': name, 'score': 0, 'answer': None, 'answer_points': 0, 'last_seen': now,
-                          'device': device, 'waiting': phase == 'result', 'ok': False}
+                          'device': device, 'waiting': phase == 'result', 'ok': False, 'avatar': av}
         return self.reply({'token': t})
 
     def room_action(self, d, a):
