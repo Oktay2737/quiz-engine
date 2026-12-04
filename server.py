@@ -135,10 +135,12 @@ admin = os.environ.get('ADMIN_KEY') or secrets.token_urlsafe(24)   # Lehrkraft m
 TEACHER_KEY = os.environ.get('TEACHER_KEY', '').strip()            # Kolleginnen und Kollegen: nur spielen
 ENTRY_KEYS = {admin: True, **({TEACHER_KEY: False} if TEACHER_KEY and TEACHER_KEY != admin else {})}
 editor = False
+KICKED = {}   # Token -> Zeitpunkt: von der Lehrkraft entfernt (raumübergreifend)
 players = {}; rejected = {}; phase = 'lobby'; idx = 0; end = 0
 quiz = FIRST_QUIZ; questions = []; duration = 20; roundid = 0; paused = False; frozen = 0; distribution = []
 teacher_last_seen = None; teacher_left_at = None
 RESULT_TIME = 10; PLAYER_TIMEOUT = 15; TEACHER_TIMEOUT = 25; TEACHER_CLOSE_GRACE = 8; REJOIN_AFTER = 6
+LOBBY_TIMEOUT = 60   # Warteraum: erst nach 60 s ohne Verbindung entfernen (langsame Schulrechner)
 NAME_OK = re.compile(r'^[^\W_][\w .-]{0,10}[^\W_]$')   # 2–12 Zeichen
 PAGE = (BASE / 'static' / 'spiel.html').read_text(encoding='utf8')
 
@@ -197,6 +199,13 @@ def new_room(can_edit=False):
 def active(v, now=None):
     """Spieler zählt für 'alle haben geantwortet', wenn er verbunden ist und nicht auf die nächste Frage wartet."""
     return v.get('ok') and not v.get('waiting') and (now or time.monotonic()) - v['last_seen'] <= PLAYER_TIMEOUT
+
+def player_status(v, now):
+    """offline: keine Verbindung | away: anderes Fenster/Programm | nofs: kein Vollbild | '': alles in Ordnung"""
+    if now - v['last_seen'] > PLAYER_TIMEOUT: return 'offline'
+    if v.get('away'): return 'away'
+    if phase in ('question', 'result') and v.get('fs') is False: return 'nofs'
+    return ''
 
 def set_away(v, away):
     """Merkt, ob ein Schüler das Spielfenster verlassen hat. Gezählt wird nur während eines laufenden Spiels."""
@@ -316,12 +325,13 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             room = locate(key, token)
             if room is None:
-                return self.reply(dict(phase='lobby', roundid=0, total=0, idx=0, pin='', players=[], valid=False, mine=None, answered=0, eligible=0,
+                return self.reply(dict(phase='lobby', roundid=0, total=0, idx=0, pin='', players=[], valid=False, kicked=KICKED.pop(token, None) is not None, mine=None, answered=0, eligible=0,
                                        waiting=False, distribution=[], question='', answers=[], image=None, paused=False, timerTotal=20, remaining=0,
                                        correct=None, quizTitle='', quizzes=[], quiz=''))
             with room_context(room):
                 me = players.get(token)
                 if me and q.get('away', [''])[0] in ('0', '1'): set_away(me, q['away'][0] == '1')
+                if me and q.get('fs', [''])[0] in ('0', '1'): me['fs'] = q['fs'][0] == '1'
                 return self.room_state(key, token)
 
     def room_state(self, key, token):
@@ -332,7 +342,7 @@ class Handler(BaseHTTPRequestHandler):
         else: was_rejected = False
         is_teacher = key == admin
         if is_teacher: teacher_last_seen = now; teacher_left_at = None; pending_rooms.pop(key, None)
-        roster = sorted([{'name': v['name'], 'score': v['score'], 'online': now - v['last_seen'] <= PLAYER_TIMEOUT, 'away': bool(v.get('away')), 'left': v.get('left', 0)} for v in players.values() if v.get('ok')], key=lambda x: -x['score'])
+        roster = sorted([{'id': v['id'], 'name': v['name'], 'score': v['score'], 'status': player_status(v, now), 'left': v.get('left', 0)} for v in players.values() if v.get('ok')], key=lambda x: -x['score'])
         pending = [{'id': v['id'], 'name': v['name']} for v in players.values() if not v.get('ok')] if is_teacher else []
         q = questions[idx] if questions and phase != 'lobby' else None
         show_result = phase in ('result', 'finished')
@@ -405,7 +415,9 @@ class Handler(BaseHTTPRequestHandler):
             if a == 'save_quiz': return self.save_quiz(d)
             if a == 'focus':                      # Schüler hat das Spielfenster verlassen / ist zurück
                 v = players.get(d.get('token'))
-                if v: set_away(v, bool(d.get('away'))); v['last_seen'] = time.monotonic()
+                if v:
+                    set_away(v, bool(d.get('away'))); v['last_seen'] = time.monotonic()
+                    if 'fs' in d: v['fs'] = bool(d.get('fs'))
                 return self.reply({'ok': True})
             if a == 'leave':
                 v = players.get(d.get('token'))
@@ -420,13 +432,17 @@ class Handler(BaseHTTPRequestHandler):
                 v = players.get(d.get('token')); c = d.get('choice')
                 assert v and v.get('ok') and not v.get('waiting') and phase == 'question' and not paused and d.get('idx') == idx and v['answer'] is None \
                     and type(c) == int and 0 <= c < len(questions[idx]['antworten']) and d.get('roundid') == roundid, 'Antwort nicht möglich.'
-                v['answer'] = c
+                v['answer'] = c; v['away'] = False
                 v['answer_points'] = 500 + int(500 * max(0, end - time.monotonic()) / duration)
                 if all(x['answer'] is not None for x in players.values() if active(x)): reveal()
             else:
                 assert d.get('key') == admin, 'Keine Berechtigung.'
                 if a == 'kickall':
                     clear_game(); teacher_last_seen = time.monotonic(); teacher_left_at = None
+                elif a == 'kick':                   # einzelnen Schüler entfernen (auch während des Spiels)
+                    t = next((t for t, v in players.items() if v['id'] == d.get('id')), None)
+                    assert t, 'Teilnehmer nicht gefunden.'
+                    players.pop(t); KICKED[t] = time.monotonic()
                 elif a in ('approve', 'reject'):
                     t = next((t for t, v in players.items() if v['id'] == d.get('id')), None)
                     assert t, 'Teilnehmer nicht gefunden.'
@@ -492,9 +508,11 @@ def tick():
     now = time.monotonic()
     for t, at in list(rejected.items()):
         if now - at > 120: rejected.pop(t, None)
+    for t, at in list(KICKED.items()):
+        if now - at > 600: KICKED.pop(t, None)
     if phase == 'lobby':   # Nur in der Lobby werden getrennte Spieler entfernt; im Spiel bleiben ihre Punkte.
         for t, v in list(players.items()):
-            if now - v['last_seen'] > PLAYER_TIMEOUT: players.pop(t, None)
+            if now - v['last_seen'] > LOBBY_TIMEOUT: players.pop(t, None)
     if admin not in pending_rooms and ((teacher_left_at is not None and now - teacher_left_at > TEACHER_CLOSE_GRACE)
                                        or (teacher_last_seen is not None and now - teacher_last_seen > TEACHER_TIMEOUT)):
         clear_game(); teacher_last_seen = None; teacher_left_at = None
