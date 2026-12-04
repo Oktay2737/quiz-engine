@@ -135,6 +135,7 @@ admin = os.environ.get('ADMIN_KEY') or secrets.token_urlsafe(24)   # Lehrkraft m
 TEACHER_KEY = os.environ.get('TEACHER_KEY', '').strip()            # Kolleginnen und Kollegen: nur spielen
 ENTRY_KEYS = {admin: True, **({TEACHER_KEY: False} if TEACHER_KEY and TEACHER_KEY != admin else {})}
 editor = False
+own = {}   # raumeigene Quizze (aus LernArena geladen); leer = Quizze aus quizze/*.json
 KICKED = {}   # Token -> Zeitpunkt: von der Lehrkraft entfernt (raumübergreifend)
 players = {}; rejected = {}; phase = 'lobby'; idx = 0; end = 0
 quiz = FIRST_QUIZ; questions = []; duration = 20; roundid = 0; paused = False; frozen = 0; distribution = []
@@ -149,7 +150,7 @@ AVATAR_IDS = [a['id'] for a in AVATARS]
 PAGE = PAGE.replace('/*AVATARE*/', 'const AVATARS=' + json.dumps(AVATARS, ensure_ascii=False) + ';')
 
 # All room state is switched only while holding the shared lock.
-ROOM_FIELDS = 'pin admin editor players rejected phase idx end quiz questions duration roundid paused frozen distribution teacher_last_seen teacher_left_at'.split()
+ROOM_FIELDS = 'pin admin editor own players rejected phase idx end quiz questions duration roundid paused frozen distribution teacher_last_seen teacher_left_at'.split()
 MASTER_KEY = admin
 rooms = {}
 def snapshot(): return {k: globals()[k] for k in ROOM_FIELDS}
@@ -158,20 +159,55 @@ room_owners = {}; pending_rooms = {}; join_tickets = {}
 
 # ---------------------------------------------------------------- LernArena-Anbindung
 SELF_URL = os.environ.get('PUBLIC_URL', 'https://quiz-engine.onrender.com').rstrip('/')
-ORIGINS = {"https://oktay2737.github.io", "https://lernarena.onrender.com"}
-SUPABASE = "https://eafdgykgsjhprwekxljt.supabase.co"
-PUBLIC_KEY = "sb_publishable_glL6IE7kCYevg074jT0RkA_PDEpCZgZ"
+# Jede LernArena-Umgebung hat ihr eigenes Supabase-Projekt. Öffentliche Schlüssel (publishable), keine Geheimnisse.
+PROJECTS = {
+    "https://oktay2737.github.io":       ("https://eafdgykgsjhprwekxljt.supabase.co", "sb_publishable_glL6IE7kCYevg074jT0RkA_PDEpCZgZ"),
+    "https://lernarena.onrender.com":    ("https://eafdgykgsjhprwekxljt.supabase.co", "sb_publishable_glL6IE7kCYevg074jT0RkA_PDEpCZgZ"),
+    "https://lernarena-dev.onrender.com": ("https://vtpcakapdamdvxdlgjwi.supabase.co", "sb_publishable_uV6GSm_eBZ3WOiDXOEj-gQ_LAywVL8k"),
+}
+ORIGINS = set(PROJECTS)
 
-def approved_teacher(token):
+def approved_teacher(token, project):
     if not token or len(token) > 8192: return None
-    headers = {"apikey": PUBLIC_KEY, "Authorization": "Bearer " + token}
+    base, key = project
+    headers = {"apikey": key, "Authorization": "Bearer " + token}
     try:
-        with urlopen(Request(SUPABASE + "/auth/v1/user", headers=headers), timeout=10) as r: user = json.load(r)
+        with urlopen(Request(base + "/auth/v1/user", headers=headers), timeout=10) as r: user = json.load(r)
         uid = str(uuid.UUID(user["id"]))
         if not user.get("email_confirmed_at"): return None
-        with urlopen(Request(SUPABASE + "/rest/v1/teacher_profiles?select=approved&id=eq." + uid, headers=headers), timeout=10) as r: rows = json.load(r)
+        with urlopen(Request(base + "/rest/v1/teacher_profiles?select=approved&id=eq." + uid, headers=headers), timeout=10) as r: rows = json.load(r)
         return uid if len(rows) == 1 and rows[0].get("approved") is True else None
     except (HTTPError, URLError, ValueError, KeyError, TimeoutError): return None
+
+def fetch_lernarena_quiz(token, project, game_id):
+    """Lädt ein Quiz über die RPC get_quiz_for_play mit dem Token der Lehrkraft (Rechte prüft die Datenbank)."""
+    base, key = project
+    req = Request(base + "/rest/v1/rpc/get_quiz_for_play", data=json.dumps({"p_game_id": game_id}).encode(), method="POST",
+                  headers={"apikey": key, "Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    try:
+        with urlopen(req, timeout=15) as r: return quiz_from_lernarena(json.load(r))
+    except HTTPError as e:
+        raise ValueError("Keine Berechtigung für dieses Spiel." if e.code in (401, 403) else "Spiel nicht gefunden." if e.code == 404 else "Spiel konnte nicht geladen werden.")
+    except (URLError, TimeoutError): raise ValueError("LernArena ist gerade nicht erreichbar.")
+
+def quiz_from_lernarena(data):
+    """Wandelt die Antwort von get_quiz_for_play in das Quiz-Format der Engine um. Ungeeignete Fragen werden übersprungen."""
+    if not isinstance(data, dict): raise ValueError("Spiel konnte nicht geladen werden.")
+    fragen = []
+    for q in data.get("fragen") or []:
+        antworten = [str(a).strip() for a in (q.get("antworten") or [])]
+        richtig = q.get("richtig"); frage = str(q.get("frage") or "").strip()
+        if not frage or not 2 <= len(antworten) <= 4 or not all(antworten) or not isinstance(richtig, int) or not 0 <= richtig < len(antworten): continue
+        bild = q.get("bild")
+        if not (isinstance(bild, str) and IMAGE_NAME.match(bild) and (IMAGE_DIR / bild).is_file()): bild = None
+        fragen.append({"frage": frage[:300], "antworten": [a[:120] for a in antworten], "richtig": richtig, "bild": bild,
+                       "stufe": q.get("stufe") if q.get("stufe") in STUFEN else None})
+    if not fragen: raise ValueError("Dieses Spiel hat noch keine spielbaren Fragen.")
+    return {"titel": str(data.get("titel") or "Quiz")[:80], "klasse": "", "fragen": fragen}
+
+def room_quizzes():
+    """Quizze des aktuellen Raums: aus LernArena geladene Quizze, sonst die Quizze aus quizze/*.json."""
+    return own or QUIZZES
 
 def unique_pin():
     used = {r['pin'] for r in rooms.values()} | {pin}
@@ -192,10 +228,10 @@ def locate(key='', token='', join_pin=''):
         if join_pin and join_pin == r['pin']: return k
     return None
 
-def new_room(can_edit=False):
+def new_room(can_edit=False, quizzes=None):
     if len(rooms) >= 50: raise ValueError('Zu viele Spielräume.')
     k = secrets.token_urlsafe(32)
-    rooms[k] = dict(pin=unique_pin(), admin=k, editor=can_edit, players={}, rejected={}, phase='lobby', idx=0, end=0, quiz=FIRST_QUIZ, questions=[],
+    rooms[k] = dict(pin=unique_pin(), admin=k, editor=can_edit and not quizzes, own=quizzes or {}, players={}, rejected={}, phase='lobby', idx=0, end=0, quiz=next(iter(quizzes)) if quizzes else FIRST_QUIZ, questions=[],
                     duration=20, roundid=0, paused=False, frozen=0, distribution=[],
                     teacher_last_seen=time.monotonic(), teacher_left_at=None)
     return k
@@ -218,7 +254,7 @@ def set_away(v, away):
 
 def build_questions(quiz_id, count, level='gemischt'):
     """Wählt Fragen zufällig aus. 'gemischt' verteilt die Fragen möglichst gleichmäßig auf die Stufen."""
-    pool = QUIZZES[quiz_id]['fragen']
+    pool = room_quizzes()[quiz_id]['fragen']
     if level in STUFEN and any(q['stufe'] == level for q in pool):
         pool = [q for q in pool if q['stufe'] == level]
     n = len(pool) if count == 0 else min(count, len(pool))
@@ -263,11 +299,26 @@ class Handler(BaseHTTPRequestHandler):
 
     def launch(self):
         if self.headers.get("Origin") not in ORIGINS: return self.reply({"error": "Keine Berechtigung."}, 403)
-        auth = self.headers.get("Authorization", "")
-        uid = approved_teacher(auth[7:]) if auth.startswith("Bearer ") else None
+        project = PROJECTS[self.headers.get("Origin")]
+        auth = self.headers.get("Authorization", ""); token = auth[7:] if auth.startswith("Bearer ") else ""
+        uid = approved_teacher(token, project)
         if not uid: return self.reply({"error": "Konto nicht freigeschaltet oder Anmeldung abgelaufen."}, 403)
+        try:
+            n = int(self.headers.get("Content-Length", 0) or 0); body = json.loads(self.rfile.read(n)) if 0 < n < 4096 else {}
+        except ValueError: body = {}
+        game_id = body.get("game_id") if isinstance(body, dict) else None
+        if game_id is not None:
+            try: game_id = str(uuid.UUID(str(game_id)))
+            except ValueError: return self.reply({"error": "Ungültiges Spiel."}, 400)
+            try: qz = fetch_lernarena_quiz(token, project, game_id)
+            except ValueError as e: return self.reply({"error": str(e)}, 403)
+            with lock:
+                try: k = new_room(quizzes={"la_" + game_id.replace("-", ""): qz})
+                except ValueError as e: return self.reply({"error": str(e)}, 503)
+                room_owners[k] = uid; pending_rooms[k] = time.monotonic() + 300
+                return self.reply({"url": "/lehrer?key=" + k, "pin": rooms[k]["pin"]})
         with lock:
-            k = next((k for k, v in room_owners.items() if v == uid and k in rooms), None)
+            k = next((k for k, v in room_owners.items() if v == uid and k in rooms and not rooms[k]['own']), None)
             if k is None:
                 try: k = new_room()
                 except ValueError as e: return self.reply({"error": str(e)}, 503)
@@ -366,9 +417,9 @@ class Handler(BaseHTTPRequestHandler):
             paused=paused, timerTotal=RESULT_TIME if phase == 'result' else duration,
             remaining=max(0, frozen if paused else end - now),
             correct=q['richtig'] if q and show_result else None,
-            canEdit=bool(is_teacher and editor), quiz=quiz, quizTitle=QUIZZES[quiz]['titel'] if quiz in QUIZZES else '',
+            canEdit=bool(is_teacher and editor), quiz=quiz, quizTitle=room_quizzes()[quiz]['titel'] if quiz in room_quizzes() else '',
             quizzes=[{'id': k, 'titel': v['titel'], 'klasse': v['klasse'], 'anzahl': len(v['fragen']),
-                      'stufen': {st: sum(1 for f in v['fragen'] if f['stufe'] == st) for st in STUFEN}} for k, v in QUIZZES.items()] if is_teacher and phase == 'lobby' else []))
+                      'stufen': {st: sum(1 for f in v['fragen'] if f['stufe'] == st) for st in STUFEN}} for k, v in room_quizzes().items()] if is_teacher and phase == 'lobby' else []))
 
     def do_POST(self):
         if self.path == '/launch': return self.launch()
@@ -474,7 +525,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif a == 'start' and phase == 'lobby':
                     assert any(v.get('ok') for v in players.values()), 'Bitte zuerst mindestens einen Teilnehmer zulassen.'
                     qz = d.get('quiz'); count = d.get('count'); dur = d.get('duration'); level = d.get('level') or 'gemischt'
-                    assert qz in QUIZZES and count in COUNTS and dur in DURATIONS and level in LEVELS, 'Ungültige Einstellungen.'
+                    assert qz in room_quizzes() and count in COUNTS and dur in DURATIONS and level in LEVELS, 'Ungültige Einstellungen.'
                     quiz = qz; duration = dur; questions = build_questions(qz, count, level); idx = 0;
                     roundid += 1
                     for v in players.values(): v['left'] = 0
