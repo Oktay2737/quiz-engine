@@ -585,6 +585,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif (a == 'again' and phase == 'finished') or (a == 'restart' and phase in ('question', 'result', 'finished')):
                     idx = 0; phase = 'lobby'; paused = False; frozen = 0; end = 0; roundid += 1
                     for v in players.values(): v['score'] = 0; v['answer'] = None; v['waiting'] = False; v.pop('hist', None)
+                    players.pop(SOLO, None)   # Lehrkraft (Test) verlässt die Liste; erneutes „Solo“ fügt sie wieder hinzu
                 elif a == 'solo_next' and phase in ('question', 'result') and not paused and solo_only():
                     if idx >= len(questions) - 1: phase = 'finished'
                     else: idx += 1; begin()
