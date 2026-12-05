@@ -584,9 +584,12 @@ class Handler(BaseHTTPRequestHandler):
                     begin()
                 elif (a == 'again' and phase == 'finished') or (a == 'restart' and phase in ('question', 'result', 'finished')):
                     idx = 0; phase = 'lobby'; paused = False; frozen = 0; end = 0; roundid += 1
-                    for v in players.values(): v['score'] = 0; v['answer'] = None; v['waiting'] = False
-                elif a == 'solo_next' and phase == 'result' and not paused:
-                    end = 0; tick()
+                    for v in players.values(): v['score'] = 0; v['answer'] = None; v['waiting'] = False; v.pop('hist', None)
+                elif a == 'solo_next' and phase in ('question', 'result') and not paused and solo_only():
+                    if idx >= len(questions) - 1: phase = 'finished'
+                    else: idx += 1; begin()
+                elif a == 'solo_prev' and phase in ('question', 'result') and not paused and solo_only() and idx > 0:
+                    idx -= 1; begin()
                 elif a == 'skip' and phase == 'question' and not paused:
                     reveal()
                 elif a == 'pause' and phase in ('question', 'result') and not paused:
@@ -627,7 +630,10 @@ def reveal():
     for v in players.values():
         if v.get('waiting') or not v.get('ok'): continue
         distribution[v['answer'] if v['answer'] is not None else len(q['antworten'])] += 1
-        if v['answer'] == q['richtig']: v['score'] += v.get('answer_points', 0)
+        if v.get('solo'):            # Solo: Punkte je Frage merken, damit Zurückblättern nicht doppelt zählt
+            v.setdefault('hist', {})[idx] = v.get('answer_points', 0) if v['answer'] == q['richtig'] else 0
+            v['score'] = sum(v['hist'].values())
+        elif v['answer'] == q['richtig']: v['score'] += v.get('answer_points', 0)
     phase = 'result'; end = time.monotonic() + (UNTIMED if solo_only() else RESULT_TIME)
 
 def tick():
