@@ -229,7 +229,10 @@ def quiz_from_lernarena(data, base=''):
         bild = q.get("bild")
         if isinstance(bild, str) and bild.startswith('https://'): bild = cache_lernarena_image(bild, base)
         elif not (isinstance(bild, str) and IMAGE_NAME.match(bild) and (IMAGE_DIR / bild).is_file()): bild = None
+        ab = q.get("antwort_bilder") if isinstance(q.get("antwort_bilder"), list) else []
+        abilder = [cache_lernarena_image(ab[j], base) if j < len(ab) and isinstance(ab[j], str) and ab[j].startswith('https://') else None for j in range(len(antworten))]
         fragen.append({"frage": frage[:300], "antworten": [a[:120] for a in antworten], "richtig": richtig, "bild": bild,
+                       "abilder": abilder if any(abilder) else None,
                        "stufe": q.get("stufe") if q.get("stufe") in STUFEN else None})
     if not fragen: raise ValueError("Dieses Spiel hat noch keine spielbaren Fragen.")
     return {"titel": str(data.get("titel") or "Quiz")[:80], "klasse": "", "fragen": fragen}
@@ -300,8 +303,10 @@ def build_questions(quiz_id, count, level='gemischt'):
     result = []
     for q in chosen:                      # Antworten mischen, richtige Antwort mitführen
         order = list(range(len(q['antworten']))); random.shuffle(order)
+        ab = q.get('abilder')
         result.append({'frage': q['frage'], 'bild': q['bild'],
-                       'antworten': [q['antworten'][i] for i in order], 'richtig': order.index(q['richtig'])})
+                       'antworten': [q['antworten'][i] for i in order], 'richtig': order.index(q['richtig']),
+                       'abilder': [ab[i] for i in order] if ab else None})
     return result
 
 # ---------------------------------------------------------------- HTTP
@@ -448,6 +453,7 @@ class Handler(BaseHTTPRequestHandler):
             waiting=bool(me and me.get('waiting')),
             distribution=distribution if is_teacher and show_result else [],
             question=q['frage'] if q else '', answers=q['antworten'] if q else [], image=('/bild/' + q['bild']) if q and q['bild'] else None,
+            answerImages=[('/bild/' + x) if x else None for x in q['abilder']] if q and q.get('abilder') else None,
             paused=paused, timerTotal=RESULT_TIME if phase == 'result' else duration,
             remaining=max(0, frozen if paused else end - now),
             correct=q['richtig'] if q and show_result else None,
