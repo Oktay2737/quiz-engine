@@ -141,6 +141,7 @@ KICKED = {}   # Token -> Zeitpunkt: von der Lehrkraft entfernt (raumübergreifen
 players = {}; rejected = {}; phase = 'lobby'; idx = 0; end = 0
 quiz = FIRST_QUIZ; questions = []; duration = 20; roundid = 0; paused = False; frozen = 0; distribution = []
 teacher_last_seen = None; teacher_left_at = None
+SOLO = '__solo__'   # Platz der Lehrkraft im Solo-Test (nur über den Lehrerschlüssel erreichbar)
 RESULT_TIME = 10; PLAYER_TIMEOUT = 15; TEACHER_TIMEOUT = 25; TEACHER_CLOSE_GRACE = 8; REJOIN_AFTER = 6
 LOBBY_TIMEOUT = 60   # Warteraum: erst nach 60 s ohne Verbindung entfernen (langsame Schulrechner)
 NAME_OK = re.compile(r'^[^\W_][\w .-]{0,10}[^\W_]$')   # 2–12 Zeichen
@@ -440,7 +441,10 @@ class Handler(BaseHTTPRequestHandler):
         if not me and token in rejected: rejected.pop(token, None); was_rejected = True
         else: was_rejected = False
         is_teacher = key == admin
-        if is_teacher: teacher_last_seen = now; teacher_left_at = None; pending_rooms.pop(key, None)
+        if is_teacher:
+            teacher_last_seen = now; teacher_left_at = None; pending_rooms.pop(key, None)
+            if SOLO in players: players[SOLO]['last_seen'] = now
+        solo = players.get(SOLO) if is_teacher else None
         roster = sorted([{'id': v['id'], 'name': v['name'], 'avatar': v.get('avatar', ''), 'score': v['score'], 'status': player_status(v, now), 'left': v.get('left', 0)} for v in players.values() if v.get('ok')], key=lambda x: -x['score'])
         pending = [{'id': v['id'], 'name': v['name'], 'avatar': v.get('avatar', '')} for v in players.values() if not v.get('ok')] if is_teacher else []
         q = questions[idx] if questions and phase != 'lobby' else None
@@ -457,6 +461,7 @@ class Handler(BaseHTTPRequestHandler):
             paused=paused, timerTotal=RESULT_TIME if phase == 'result' else duration,
             remaining=max(0, frozen if paused else end - now),
             correct=q['richtig'] if q and show_result else None,
+            solo=solo is not None, soloMine=solo['answer'] if solo else None,
             canEdit=bool(is_teacher and editor), quiz=quiz, quizTitle=room_quizzes()[quiz]['titel'] if quiz in room_quizzes() else '',
             quizzes=[{'id': k, 'titel': v['titel'], 'klasse': v['klasse'], 'anzahl': len(v['fragen']),
                       'stufen': {st: sum(1 for f in v['fragen'] if f['stufe'] == st) for st in STUFEN}} for k, v in room_quizzes().items()] if is_teacher and phase == 'lobby' else []))
@@ -536,8 +541,9 @@ class Handler(BaseHTTPRequestHandler):
                 assert d.get('key') == admin, 'Keine Berechtigung.'
                 teacher_left_at = time.monotonic(); return self.reply({'ok': True})
             if a == 'join': return self.join(d)
-            if a == 'answer':
-                v = players.get(d.get('token')); c = d.get('choice')
+            if a in ('answer', 'solo_answer'):
+                if a == 'solo_answer': assert d.get('key') == admin, 'Keine Berechtigung.'
+                v = players.get(SOLO if a == 'solo_answer' else d.get('token')); c = d.get('choice')
                 assert v and v.get('ok') and not v.get('waiting') and phase == 'question' and not paused and d.get('idx') == idx and v['answer'] is None \
                     and type(c) == int and 0 <= c < len(questions[idx]['antworten']) and d.get('roundid') == roundid, 'Antwort nicht möglich.'
                 v['answer'] = c; v['away'] = False
@@ -563,6 +569,11 @@ class Handler(BaseHTTPRequestHandler):
                     for v in players.values():
                         if not v.get('ok'): v['ok'] = True; v['waiting'] = v['waiting'] and phase != 'question'
                 elif a == 'start' and phase == 'lobby':
+                    if d.get('solo'):           # Lehrkraft testet allein (oder spielt mit)
+                        players[SOLO] = {'id': 'solo', 'name': 'Lehrkraft (Test)', 'score': 0, 'answer': None, 'answer_points': 0,
+                                         'last_seen': time.monotonic(), 'ok': True, 'solo': True, 'avatar': '', 'device': ''}
+                    else:
+                        players.pop(SOLO, None)
                     assert any(v.get('ok') for v in players.values()), 'Bitte zuerst mindestens einen Teilnehmer zulassen.'
                     qz = d.get('quiz'); count = d.get('count'); dur = d.get('duration'); level = d.get('level') or 'gemischt'
                     assert qz in room_quizzes() and count in COUNTS and dur in DURATIONS and level in LEVELS, 'Ungültige Einstellungen.'
