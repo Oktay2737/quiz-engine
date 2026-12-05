@@ -461,7 +461,7 @@ class Handler(BaseHTTPRequestHandler):
             paused=paused, timerTotal=RESULT_TIME if phase == 'result' else duration,
             remaining=max(0, frozen if paused else end - now),
             correct=q['richtig'] if q and show_result else None,
-            solo=solo is not None, soloMine=solo['answer'] if solo else None,
+            solo=solo is not None, soloMine=solo['answer'] if solo else None, untimed=phase in ('question', 'result') and (frozen if paused else end - now) > UNTIMED / 2,
             canEdit=bool(is_teacher and editor), quiz=quiz, quizTitle=room_quizzes()[quiz]['titel'] if quiz in room_quizzes() else '',
             quizzes=[{'id': k, 'titel': v['titel'], 'klasse': v['klasse'], 'anzahl': len(v['fragen']),
                       'stufen': {st: sum(1 for f in v['fragen'] if f['stufe'] == st) for st in STUFEN}} for k, v in room_quizzes().items()] if is_teacher and phase == 'lobby' else []))
@@ -547,7 +547,8 @@ class Handler(BaseHTTPRequestHandler):
                 assert v and v.get('ok') and not v.get('waiting') and phase == 'question' and not paused and d.get('idx') == idx and v['answer'] is None \
                     and type(c) == int and 0 <= c < len(questions[idx]['antworten']) and d.get('roundid') == roundid, 'Antwort nicht möglich.'
                 v['answer'] = c; v['away'] = False
-                v['answer_points'] = 500 + int(500 * max(0, end - time.monotonic()) / duration)
+                rest = max(0, end - time.monotonic())
+                v['answer_points'] = 1000 if rest > duration + 1 else 500 + int(500 * rest / duration)
                 if all(x['answer'] is not None for x in players.values() if active(x)): reveal()
             else:
                 assert d.get('key') == admin, 'Keine Berechtigung.'
@@ -584,6 +585,8 @@ class Handler(BaseHTTPRequestHandler):
                 elif (a == 'again' and phase == 'finished') or (a == 'restart' and phase in ('question', 'result', 'finished')):
                     idx = 0; phase = 'lobby'; paused = False; frozen = 0; end = 0; roundid += 1
                     for v in players.values(): v['score'] = 0; v['answer'] = None; v['waiting'] = False
+                elif a == 'solo_next' and phase == 'result' and not paused:
+                    end = 0; tick()
                 elif a == 'skip' and phase == 'question' and not paused:
                     reveal()
                 elif a == 'pause' and phase in ('question', 'result') and not paused:
@@ -608,10 +611,15 @@ def clear_game():
     global phase, idx, end, pin, roundid, paused, frozen
     players.clear(); rejected.clear(); idx = 0; phase = 'lobby'; paused = False; frozen = 0; end = 0; roundid += 1; pin = unique_pin()
 
+UNTIMED = 10 ** 7   # Solo-Test ohne Mitspieler: kein Zeitlimit, weiter per Knopf
+
+def solo_only():
+    return SOLO in players and not any(v.get('ok') for t, v in players.items() if t != SOLO)
+
 def begin():
     global phase, end
     for v in players.values(): v['answer'] = None; v['answer_points'] = 0; v['waiting'] = False
-    phase = 'question'; end = time.monotonic() + duration
+    phase = 'question'; end = time.monotonic() + (UNTIMED if solo_only() else duration)
 
 def reveal():
     global phase, end, distribution
@@ -620,7 +628,7 @@ def reveal():
         if v.get('waiting') or not v.get('ok'): continue
         distribution[v['answer'] if v['answer'] is not None else len(q['antworten'])] += 1
         if v['answer'] == q['richtig']: v['score'] += v.get('answer_points', 0)
-    phase = 'result'; end = time.monotonic() + RESULT_TIME
+    phase = 'result'; end = time.monotonic() + (UNTIMED if solo_only() else RESULT_TIME)
 
 def tick():
     global phase, idx, teacher_last_seen, teacher_left_at
