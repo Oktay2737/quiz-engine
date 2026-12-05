@@ -10,7 +10,8 @@ from urllib.error import HTTPError, URLError
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs, unquote, quote
 from pathlib import Path
-import json, time, secrets, threading, argparse, random, os, re, uuid, base64, unicodedata
+import json, time, secrets, threading, argparse, random, os, re, uuid, base64, unicodedata, hashlib
+from collections import OrderedDict
 
 p = argparse.ArgumentParser(); p.add_argument('--lan', action='store_true'); args = p.parse_args()
 BASE = Path(__file__).parent
@@ -185,12 +186,39 @@ def fetch_lernarena_quiz(token, project, game_id):
     req = Request(base + "/rest/v1/rpc/get_quiz_for_play", data=json.dumps({"p_game_id": game_id}).encode(), method="POST",
                   headers={"apikey": key, "Authorization": "Bearer " + token, "Content-Type": "application/json"})
     try:
-        with urlopen(req, timeout=15) as r: return quiz_from_lernarena(json.load(r))
+        with urlopen(req, timeout=15) as r: return quiz_from_lernarena(json.load(r), base)
     except HTTPError as e:
         raise ValueError("Keine Berechtigung für dieses Spiel." if e.code in (401, 403) else "Spiel nicht gefunden." if e.code == 404 else "Spiel konnte nicht geladen werden.")
     except (URLError, TimeoutError): raise ValueError("LernArena ist gerade nicht erreichbar.")
 
-def quiz_from_lernarena(data):
+# Bilder aus LernArena (Supabase Storage, Bucket quiz-images): einmal pro Spiel laden und hier zwischenspeichern,
+# damit nicht jedes Schülergerät die Datei bei Supabase abruft (spart Datenvolumen im kostenlosen Tarif).
+LA_IMAGES = OrderedDict(); LA_IMAGES_BYTES = [0]; LA_IMAGES_LOCK = threading.Lock()
+LA_IMAGES_MAX = 60 * 1024 * 1024
+IMAGE_TYPES = {'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png'}
+
+def cache_lernarena_image(url, base):
+    """Lädt ein Fragebild aus dem öffentlichen Bucket des Projekts und gibt den internen Dateinamen zurück (oder None)."""
+    prefix = base + '/storage/v1/object/public/quiz-images/'
+    if not isinstance(url, str) or not url.startswith(prefix) or len(url) > 500 or any(c in url for c in ' "<>\\'): return None
+    key = 'la_' + hashlib.sha256(url.encode()).hexdigest()[:24]
+    with LA_IMAGES_LOCK:
+        for name in LA_IMAGES:
+            if name.startswith(key + '.'): LA_IMAGES.move_to_end(name); return name
+    try:
+        with urlopen(Request(url, headers={'User-Agent': 'quiz-engine'}), timeout=10) as r:
+            ctype = (r.headers.get('Content-Type') or '').split(';')[0].strip().lower()
+            data = r.read(300 * 1024 + 1)
+    except (HTTPError, URLError, TimeoutError, ValueError): return None
+    if ctype not in IMAGE_TYPES or len(data) > 300 * 1024: return None
+    name = key + '.' + IMAGE_TYPES[ctype]
+    with LA_IMAGES_LOCK:
+        LA_IMAGES[name] = (data, ctype); LA_IMAGES_BYTES[0] += len(data)
+        while LA_IMAGES_BYTES[0] > LA_IMAGES_MAX and len(LA_IMAGES) > 1:
+            _, (old, _) = LA_IMAGES.popitem(last=False); LA_IMAGES_BYTES[0] -= len(old)
+    return name
+
+def quiz_from_lernarena(data, base=''):
     """Wandelt die Antwort von get_quiz_for_play in das Quiz-Format der Engine um. Ungeeignete Fragen werden übersprungen."""
     if not isinstance(data, dict): raise ValueError("Spiel konnte nicht geladen werden.")
     fragen = []
@@ -199,7 +227,8 @@ def quiz_from_lernarena(data):
         richtig = q.get("richtig"); frage = str(q.get("frage") or "").strip()
         if not frage or not 2 <= len(antworten) <= 4 or not all(antworten) or not isinstance(richtig, int) or not 0 <= richtig < len(antworten): continue
         bild = q.get("bild")
-        if not (isinstance(bild, str) and IMAGE_NAME.match(bild) and (IMAGE_DIR / bild).is_file()): bild = None
+        if isinstance(bild, str) and bild.startswith('https://'): bild = cache_lernarena_image(bild, base)
+        elif not (isinstance(bild, str) and IMAGE_NAME.match(bild) and (IMAGE_DIR / bild).is_file()): bild = None
         fragen.append({"frage": frage[:300], "antworten": [a[:120] for a in antworten], "richtig": richtig, "bild": bild,
                        "stufe": q.get("stufe") if q.get("stufe") in STUFEN else None})
     if not fragen: raise ValueError("Dieses Spiel hat noch keine spielbaren Fragen.")
@@ -353,6 +382,11 @@ class Handler(BaseHTTPRequestHandler):
         u = urlsplit(self.path); q = parse_qs(u.query); key = q.get('key', [''])[0]; token = q.get('token', [''])[0]
         if u.path.startswith('/bild/'):
             name = unquote(u.path[len('/bild/'):])
+            with LA_IMAGES_LOCK: cached = LA_IMAGES.get(name)
+            if cached:
+                data, ctype = cached; self.send_response(200)
+                self.send_header('Content-Type', ctype); self.send_header('Content-Length', str(len(data)))
+                self.send_header('Cache-Control', 'public, max-age=86400'); self.send_header('X-Content-Type-Options', 'nosniff'); self.end_headers(); self.wfile.write(data); return
             if not IMAGE_NAME.match(name) or not (IMAGE_DIR / name).is_file(): return self.reply({}, 404)
             ext = name.rsplit('.', 1)[1].lower()
             return self.send_file(IMAGE_DIR / name, {'png': 'image/png', 'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'webp': 'image/webp', 'svg': 'image/svg+xml'}[ext])
