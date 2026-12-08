@@ -22,6 +22,42 @@ IMAGE_DIR = QUIZ_DIR / 'bilder'
 STUFEN = ('leicht', 'mittel', 'schwer')
 LEVELS = ('gemischt',) + STUFEN
 IMAGE_NAME = re.compile(r'^[A-Za-z0-9_.-]{1,80}\.(png|jpg|jpeg|webp|svg)$')
+DD_TYPES = ('zuordnen', 'sortieren', 'paare')   # Drag-and-Drop-Fragen (Format quiz-engine/2)
+
+def parse_dd(typ, d, image=None):
+    """Prüft die Daten einer Drag-and-Drop-Frage. Gibt die bereinigten Daten zurück oder None.
+    image(name) liefert den internen Bildnamen oder None."""
+    image = image or (lambda b: b if isinstance(b, str) and IMAGE_NAME.match(b) and (IMAGE_DIR / b).is_file() else None)
+    txt = lambda x: ' '.join(str(x).split())[:60] if isinstance(x, (str, int, float)) else ''
+    if not isinstance(d, dict): return None
+    if typ == 'zuordnen':
+        cats = [txt(c) for c in (d.get('kategorien') or [])]
+        cards = []
+        for k in d.get('karten') or []:
+            if not isinstance(k, dict): return None
+            c = k.get('kategorie')
+            if type(c) != int or not 0 <= c < len(cats): return None
+            cards.append({'text': txt(k.get('text')), 'bild': image(k.get('bild')), 'kategorie': c})
+        if not 2 <= len(cats) <= 3 or not all(cats) or len(set(c.casefold() for c in cats)) != len(cats): return None
+        if not 3 <= len(cards) <= 6 or not all(k['text'] for k in cards): return None
+        if len({(k['text'].casefold(), k['bild']) for k in cards}) != len(cards): return None
+        if any(not any(k['kategorie'] == i for k in cards) for i in range(len(cats))): return None
+        return {'kategorien': cats, 'karten': cards}
+    if typ == 'sortieren':
+        cards = [{'text': txt(k.get('text') if isinstance(k, dict) else k), 'bild': image(k.get('bild')) if isinstance(k, dict) else None}
+                 for k in (d.get('karten') or [])]
+        if not 3 <= len(cards) <= 5 or not all(k['text'] for k in cards): return None
+        if len({k['text'].casefold() for k in cards}) != len(cards): return None
+        return {'karten': cards}
+    if typ == 'paare':
+        pairs = []
+        for x in d.get('paare') or []:
+            if not isinstance(x, (list, tuple)) or len(x) != 2: return None
+            pairs.append((txt(x[0]), txt(x[1])))
+        if not 3 <= len(pairs) <= 4 or not all(a and b for a, b in pairs): return None
+        if len({a.casefold() for a, _ in pairs}) != len(pairs) or len({b.casefold() for _, b in pairs}) != len(pairs): return None
+        return {'paare': pairs}
+    return None
 
 def load_quizzes():
     """Liest alle quizze/*.json und prüft das Format. Fehlerhafte Fragen werden mit Hinweis übersprungen."""
@@ -33,6 +69,14 @@ def load_quizzes():
             print(f'FEHLER in {f.name}: {e}', flush=True); continue
         fragen = []
         for i, q in enumerate(data.get('fragen', []), 1):
+            if q.get('typ') in DD_TYPES:
+                dd = parse_dd(q['typ'], q)
+                bild = q.get('bild') if isinstance(q.get('bild'), str) and IMAGE_NAME.match(q['bild']) else None
+                if dd and isinstance(q.get('frage'), str) and q['frage'].strip():
+                    fragen.append({'typ': q['typ'], 'dd': dd, 'frage': q['frage'].strip(), 'antworten': [], 'richtig': None, 'bild': bild,
+                                   'stufe': q.get('stufe') if q.get('stufe') in STUFEN else None})
+                else: print(f'Hinweis: {f.name}, Frage {i} ({q["typ"]}) hat ein ungültiges Format und wird übersprungen.', flush=True)
+                continue
             ok = (isinstance(q.get('frage'), str) and q['frage'].strip()
                   and isinstance(q.get('antworten'), list) and 2 <= len(q['antworten']) <= 4
                   and all(isinstance(a, str) and a.strip() for a in q['antworten'])
@@ -81,6 +125,11 @@ def quiz_id_from_title(titel):
 def quiz_file_content(q):
     out = {'titel': q['titel'], 'klasse': q['klasse'], 'fragen': []}
     for f in q['fragen']:
+        if f.get('typ') in DD_TYPES:
+            item = {'typ': f['typ'], 'frage': f['frage'], **{k: v for k, v in f['dd'].items()}}
+            if f.get('bild'): item['bild'] = f['bild']
+            if f.get('stufe'): item['stufe'] = f['stufe']
+            out['fragen'].append(item); continue
         item = {'frage': f['frage'], 'antworten': f['antworten'], 'richtig': f['richtig']}
         if f.get('bild'): item['bild'] = f['bild']
         if f.get('stufe'): item['stufe'] = f['stufe']
@@ -223,7 +272,15 @@ def quiz_from_lernarena(data, base=''):
     """Wandelt die Antwort von get_quiz_for_play in das Quiz-Format der Engine um. Ungeeignete Fragen werden übersprungen."""
     if not isinstance(data, dict): raise ValueError("Spiel konnte nicht geladen werden.")
     fragen = []
+    img = lambda b: (cache_lernarena_image(b, base) if isinstance(b, str) and b.startswith('https://')
+                     else b if isinstance(b, str) and IMAGE_NAME.match(b) and (IMAGE_DIR / b).is_file() else None)
     for q in data.get("fragen") or []:
+        if q.get("typ") in DD_TYPES:
+            frage = str(q.get("frage") or "").strip(); dd = parse_dd(q["typ"], q.get("daten"), img)
+            if frage and dd:
+                fragen.append({"typ": q["typ"], "dd": dd, "frage": frage[:300], "antworten": [], "richtig": None, "bild": img(q.get("bild")),
+                               "abilder": None, "stufe": q.get("stufe") if q.get("stufe") in STUFEN else None})
+            continue
         antworten = [str(a).strip() for a in (q.get("antworten") or [])]
         richtig = q.get("richtig"); frage = str(q.get("frage") or "").strip()
         if not frage or not 2 <= len(antworten) <= 4 or not all(antworten) or not isinstance(richtig, int) or not 0 <= richtig < len(antworten): continue
@@ -303,12 +360,69 @@ def build_questions(quiz_id, count, level='gemischt'):
         chosen = random.sample(pool, n)
     result = []
     for q in chosen:                      # Antworten mischen, richtige Antwort mitführen
+        if q.get('typ') in DD_TYPES: result.append(shuffle_dd(q)); continue
         order = list(range(len(q['antworten']))); random.shuffle(order)
         ab = q.get('abilder')
         result.append({'frage': q['frage'], 'bild': q['bild'],
                        'antworten': [q['antworten'][i] for i in order], 'richtig': order.index(q['richtig']),
                        'abilder': [ab[i] for i in order] if ab else None})
     return result
+
+def shuffle_dd(q):
+    """Mischt die Karten einer Drag-and-Drop-Frage. 'loesung' bleibt auf dem Server, bis die Frage aufgelöst wird.
+    zuordnen: loesung[i] = Feld der Karte i | sortieren: loesung = Kartenindizes in richtiger Reihenfolge (nie schon sortiert)
+    paare: links in fester (gemischter) Reihenfolge, loesung[i] = Index der rechten Karte zu links[i]"""
+    t, d = q['typ'], q['dd']; out = {'typ': t, 'frage': q['frage'], 'bild': q['bild'], 'antworten': [], 'richtig': None, 'abilder': None}
+    if t == 'zuordnen':
+        order = list(range(len(d['karten']))); random.shuffle(order)
+        cards = [d['karten'][i] for i in order]
+        out.update(kategorien=list(d['kategorien']), karten=[{'text': k['text'], 'bild': k['bild']} for k in cards], loesung=[k['kategorie'] for k in cards])
+    elif t == 'sortieren':
+        n = len(d['karten']); order = list(range(n))
+        while order == list(range(n)): random.shuffle(order)   # nie schon richtig sortiert zeigen
+        out.update(karten=[d['karten'][i] for i in order], loesung=[order.index(i) for i in range(n)])
+    else:
+        pairs = list(d['paare']); random.shuffle(pairs)
+        right = list(range(len(pairs)))
+        while len(pairs) > 1 and right == list(range(len(pairs))): random.shuffle(right)
+        out.update(links=[a for a, _ in pairs], rechts=[pairs[i][1] for i in right], loesung=[right.index(i) for i in range(len(pairs))])
+    return out
+
+def dd_public(q):
+    img = lambda b: ('/bild/' + b) if b else None
+    if q['typ'] == 'zuordnen': return {'kategorien': q['kategorien'], 'karten': [{'text': k['text'], 'bild': img(k['bild'])} for k in q['karten']]}
+    if q['typ'] == 'sortieren': return {'karten': [{'text': k['text'], 'bild': img(k['bild'])} for k in q['karten']]}
+    return {'links': q['links'], 'rechts': q['rechts']}
+
+def dd_stats(q):
+    """Für die Lehrkraft: wie viele Schüler ganz richtig / teilweise / falsch / ohne Antwort."""
+    full = part = wrong = none = 0
+    for v in players.values():
+        if v.get('waiting') or not v.get('ok') or v.get('solo'): continue
+        if v['answer'] is None: none += 1
+        else:
+            frac, _ = dd_check(q, v['answer'])
+            if frac == 1: full += 1
+            elif frac > 0: part += 1
+            else: wrong += 1
+    return {'full': full, 'part': part, 'wrong': wrong, 'none': none, 'total': full + part + wrong + none}
+
+def dd_slots(q):
+    return len(q['loesung'])
+
+def dd_check(q, ans):
+    """Prüft eine Drag-and-Drop-Antwort. Gibt (Anteil richtig 0..1, je Platz richtig/falsch) zurück."""
+    sol = q['loesung']; ok = [isinstance(ans, list) and i < len(ans) and ans[i] == sol[i] for i in range(len(sol))]
+    return (sum(ok) / len(sol) if sol else 0), ok
+
+def dd_valid(q, ans):
+    """Form der Antwort: zuordnen -> Feld je Karte (-1 = nicht gelegt); sortieren -> Kartenindex je Platz (-1 = leer);
+    paare -> Index der rechten Karte je linker Karte (-1 = leer). Jede Karte höchstens einmal (außer bei zuordnen)."""
+    n = dd_slots(q)
+    if not isinstance(ans, list) or len(ans) != n or not all(type(x) == int for x in ans): return False
+    if q['typ'] == 'zuordnen': return all(-1 <= x < len(q['kategorien']) for x in ans)
+    used = [x for x in ans if x != -1]
+    return all(0 <= x < n for x in used) and len(set(used)) == len(used)
 
 # ---------------------------------------------------------------- HTTP
 class Handler(BaseHTTPRequestHandler):
@@ -451,7 +565,7 @@ class Handler(BaseHTTPRequestHandler):
         show_result = phase in ('result', 'finished')
         self.reply(dict(
             phase=phase, roundid=roundid, total=len(questions), idx=idx, pin=pin if is_teacher else '', players=roster,
-            valid=me is not None, myName=me['name'] if me else '', myAvatar=me.get('avatar', '') if me else '', mine=me['answer'] if me else None, pendingMe=bool(me and not me.get('ok')), rejected=was_rejected, pending=pending,
+            valid=me is not None, myPoints=me.get('dd_points') if me and show_result else None, myName=me['name'] if me else '', myAvatar=me.get('avatar', '') if me else '', mine=me['answer'] if me else None, pendingMe=bool(me and not me.get('ok')), rejected=was_rejected, pending=pending,
             answered=sum(v['answer'] is not None for v in players.values() if active(v, now)),
             eligible=sum(active(v, now) for v in players.values()),
             waiting=bool(me and me.get('waiting')),
@@ -461,6 +575,10 @@ class Handler(BaseHTTPRequestHandler):
             paused=paused, timerTotal=RESULT_TIME if phase == 'result' else duration,
             remaining=max(0, frozen if paused else end - now),
             correct=q['richtig'] if q and show_result else None,
+            qtype=q.get('typ', 'auswahl') if q else 'auswahl',
+            dd=dd_public(q) if q and q.get('typ') in DD_TYPES else None,
+            ddSolution=q['loesung'] if q and q.get('typ') in DD_TYPES and show_result else None,
+            ddStats=dd_stats(q) if q and q.get('typ') in DD_TYPES and show_result else None,
             solo=solo is not None, soloMine=solo['answer'] if solo else None, untimed=phase in ('question', 'result') and (frozen if paused else end - now) > UNTIMED / 2,
             canEdit=bool(is_teacher and editor), quiz=quiz, quizTitle=room_quizzes()[quiz]['titel'] if quiz in room_quizzes() else '',
             quizzes=[{'id': k, 'titel': v['titel'], 'klasse': v['klasse'], 'anzahl': len(v['fragen']),
@@ -543,9 +661,10 @@ class Handler(BaseHTTPRequestHandler):
             if a == 'join': return self.join(d)
             if a in ('answer', 'solo_answer'):
                 if a == 'solo_answer': assert d.get('key') == admin, 'Keine Berechtigung.'
-                v = players.get(SOLO if a == 'solo_answer' else d.get('token')); c = d.get('choice')
+                v = players.get(SOLO if a == 'solo_answer' else d.get('token')); c = d.get('choice'); cq = questions[idx] if questions else {}
+                ok_choice = dd_valid(cq, c) if cq.get('typ') in DD_TYPES else (type(c) == int and 0 <= c < len(cq.get('antworten') or []))
                 assert v and v.get('ok') and not v.get('waiting') and phase == 'question' and not paused and d.get('idx') == idx and v['answer'] is None \
-                    and type(c) == int and 0 <= c < len(questions[idx]['antworten']) and d.get('roundid') == roundid, 'Antwort nicht möglich.'
+                    and ok_choice and d.get('roundid') == roundid, 'Antwort nicht möglich.'
                 v['answer'] = c; v['away'] = False
                 rest = max(0, end - time.monotonic())
                 v['answer_points'] = 1000 if rest > duration + 1 else 500 + int(500 * rest / duration)
@@ -622,12 +741,25 @@ def solo_only():
 
 def begin():
     global phase, end
-    for v in players.values(): v['answer'] = None; v['answer_points'] = 0; v['waiting'] = False
+    for v in players.values(): v['answer'] = None; v['answer_points'] = 0; v['waiting'] = False; v['dd_points'] = None
     phase = 'question'; end = time.monotonic() + (UNTIMED if solo_only() else duration)
 
 def reveal():
     global phase, end, distribution
-    q = questions[idx]; distribution = [0] * (len(q['antworten']) + 1)
+    q = questions[idx]
+    if q.get('typ') in DD_TYPES:        # Drag-and-Drop: Punkte anteilig nach richtig gelegten Karten
+        distribution = []
+        for v in players.values():
+            if v.get('waiting') or not v.get('ok'): continue
+            pts = 0
+            if v['answer'] is not None:
+                frac, _ = dd_check(q, v['answer']); pts = int(round(v.get('answer_points', 0) * frac))
+            if v.get('solo'):
+                v.setdefault('hist', {})[idx] = pts; v['score'] = sum(v['hist'].values())
+            else: v['score'] += pts
+            v['dd_points'] = pts
+        phase = 'result'; end = time.monotonic() + (UNTIMED if solo_only() else RESULT_TIME); return
+    distribution = [0] * (len(q['antworten']) + 1)
     for v in players.values():
         if v.get('waiting') or not v.get('ok'): continue
         distribution[v['answer'] if v['answer'] is not None else len(q['antworten'])] += 1
