@@ -565,7 +565,7 @@ class Handler(BaseHTTPRequestHandler):
         show_result = phase in ('result', 'finished')
         self.reply(dict(
             phase=phase, roundid=roundid, total=len(questions), idx=idx, pin=pin if is_teacher else '', players=roster,
-            valid=me is not None, myPoints=me.get('dd_points') if me and show_result else None, myName=me['name'] if me else '', myAvatar=me.get('avatar', '') if me else '', mine=me['answer'] if me else None, pendingMe=bool(me and not me.get('ok')), rejected=was_rejected, pending=pending,
+            valid=me is not None, myPoints=me.get('dd_points') if me and show_result else None, myAuto=bool(me.get('dd_auto')) if me and show_result else False, myName=me['name'] if me else '', myAvatar=me.get('avatar', '') if me else '', mine=me['answer'] if me else None, pendingMe=bool(me and not me.get('ok')), rejected=was_rejected, pending=pending,
             answered=sum(v['answer'] is not None for v in players.values() if active(v, now)),
             eligible=sum(active(v, now) for v in players.values()),
             waiting=bool(me and me.get('waiting')),
@@ -659,6 +659,13 @@ class Handler(BaseHTTPRequestHandler):
                 assert d.get('key') == admin, 'Keine Berechtigung.'
                 teacher_left_at = time.monotonic(); return self.reply({'ok': True})
             if a == 'join': return self.join(d)
+            if a in ('dd_draft', 'solo_dd_draft'):   # gelegte Karten zwischenspeichern; zählen, wenn die Zeit abläuft
+                if a == 'solo_dd_draft': assert d.get('key') == admin, 'Keine Berechtigung.'
+                v = players.get(SOLO if a == 'solo_dd_draft' else d.get('token')); c = d.get('choice'); cq = questions[idx] if questions else {}
+                if v and v.get('ok') and not v.get('waiting') and phase == 'question' and not paused and d.get('idx') == idx \
+                        and d.get('roundid') == roundid and v['answer'] is None and cq.get('typ') in DD_TYPES and dd_valid(cq, c):
+                    v['dd_draft'] = c; v['away'] = False
+                return self.reply({'ok': True})
             if a in ('answer', 'solo_answer'):
                 if a == 'solo_answer': assert d.get('key') == admin, 'Keine Berechtigung.'
                 v = players.get(SOLO if a == 'solo_answer' else d.get('token')); c = d.get('choice'); cq = questions[idx] if questions else {}
@@ -741,7 +748,7 @@ def solo_only():
 
 def begin():
     global phase, end
-    for v in players.values(): v['answer'] = None; v['answer_points'] = 0; v['waiting'] = False; v['dd_points'] = None
+    for v in players.values(): v['answer'] = None; v['answer_points'] = 0; v['waiting'] = False; v['dd_points'] = None; v['dd_draft'] = None; v['dd_auto'] = False
     phase = 'question'; end = time.monotonic() + (UNTIMED if solo_only() else duration)
 
 def reveal():
@@ -752,6 +759,9 @@ def reveal():
         for v in players.values():
             if v.get('waiting') or not v.get('ok'): continue
             pts = 0
+            dr = v.get('dd_draft')
+            if v['answer'] is None and isinstance(dr, list) and any(x != -1 for x in dr):   # Zeit abgelaufen: gelegte Karten werten
+                v['answer'] = dr; v['answer_points'] = 500; v['dd_auto'] = True
             if v['answer'] is not None:
                 frac, _ = dd_check(q, v['answer']); pts = int(round(v.get('answer_points', 0) * frac))
             if v.get('solo'):
