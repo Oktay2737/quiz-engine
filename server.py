@@ -59,6 +59,89 @@ def parse_dd(typ, d, image=None):
         return {'paare': pairs}
     return None
 
+
+EG_TYPE = 'eingabe'   # Eingabefrage: Zahl oder Text eintippen
+
+def eg_num(x):
+    """Zahl aus einer Lösung (Datei/LernArena) als float, sonst None."""
+    try:
+        t = str(x).replace(' ', '').replace('\u00a0', '').replace(',', '.')
+        return float(t) if re.fullmatch(r'-?\d{1,15}(\.\d{1,10})?', t) else None
+    except (TypeError, ValueError): return None
+
+def parse_eg(d):
+    """Prüft die Daten einer Eingabefrage: art 'zahl' oder 'text', 1–5 Lösungen, Toleranz (nur Zahl), Einheit (optional)."""
+    if not isinstance(d, dict): return None
+    art = str(d.get('art') or 'zahl').strip().lower()
+    if art not in ('zahl', 'text'): return None
+    sol = d.get('loesungen') if isinstance(d.get('loesungen'), list) else ([d['loesung']] if 'loesung' in d else [])
+    sol = [' '.join(str(x).split())[:40] for x in sol if isinstance(x, (str, int, float)) and str(x).strip()]
+    if not 1 <= len(sol) <= 5: return None
+    if art == 'zahl':
+        nums = [eg_num(x) for x in sol]
+        if any(n is None for n in nums): return None
+        try: tol = abs(float(str(d.get('toleranz') or 0).replace(',', '.')))
+        except ValueError: return None
+    else: nums, tol = None, 0
+    einheit = ' '.join(str(d.get('einheit') or '').split())[:12]
+    return {'art': art, 'loesungen': sol, 'zahlen': nums, 'toleranz': tol, 'einheit': einheit}
+
+def eg_norm_text(t):
+    t = unicodedata.normalize('NFKC', str(t)).casefold()
+    t = t.replace('ä', 'ae').replace('ö', 'oe').replace('ü', 'ue').replace('ß', 'ss')
+    t = ' '.join(t.split()).strip(' .!?"\'„“”«»')
+    return t
+
+def eg_candidates(raw, einheit=''):
+    """Mögliche Zahlen aus einer Schülereingabe. Komma und Punkt werden als Dezimal- oder Tausendertrennzeichen versucht."""
+    t = unicodedata.normalize('NFKC', str(raw)).strip()
+    if einheit and t.casefold().endswith(einheit.casefold()): t = t[:-len(einheit)]
+    t = re.sub(r'[\s\u00a0\'’]', '', t).rstrip('.')
+    t = re.sub(r'[A-Za-zÄÖÜäöüß%€$]+$', '', t)
+    if not re.fullmatch(r'[-+]?[\d.,]+', t or 'x'): return []
+    out = set()
+    def add(x):
+        try:
+            if re.fullmatch(r'[-+]?\d+(\.\d+)?', x): out.add(float(x))
+        except ValueError: pass
+    if ',' in t and '.' in t:
+        dec = ',' if t.rfind(',') > t.rfind('.') else '.'; th = '.' if dec == ',' else ','
+        add(t.replace(th, '').replace(dec, '.'))
+    elif ',' in t or '.' in t:
+        sep = ',' if ',' in t else '.'
+        if re.fullmatch(r'[-+]?\d{1,3}(\%s\d{3})+' % sep, t): add(t.replace(sep, ''))   # Tausendertrennzeichen
+        if t.count(sep) == 1: add(t.replace(sep, '.'))                                     # Dezimaltrennzeichen
+    else: add(t)
+    return list(out)
+
+def eg_check(q, ans):
+    """True, wenn die Eingabe zu einer Lösung passt."""
+    e = q['eg']
+    if not isinstance(ans, str) or not ans.strip(): return False
+    if e['art'] == 'text':
+        a = eg_norm_text(ans); u = eg_norm_text(e['einheit']) if e['einheit'] else ''
+        if u and a.endswith(' ' + u): a = a[:-len(u) - 1]
+        return any(a == eg_norm_text(x) for x in e['loesungen'])
+    tol = e['toleranz']
+    return any(abs(c - z) <= tol + 1e-9 * max(1, abs(z)) for c in eg_candidates(ans, e['einheit']) for z in e['zahlen'])
+
+def eg_show(q):
+    """Erste Lösung zum Anzeigen (Zahl mit Dezimalkomma) samt Einheit."""
+    e = q['eg']; t = e['loesungen'][0]
+    if e['art'] == 'zahl': t = t.replace('.', ',')
+    return (t + ' ' + e['einheit']).strip()
+
+def eg_stats(q):
+    right = wrong = none = 0; wrongs = {}
+    for v in players.values():
+        if v.get('waiting') or not v.get('ok') or v.get('solo'): continue
+        if v['answer'] is None: none += 1
+        elif eg_check(q, v['answer']): right += 1
+        else:
+            wrong += 1; k = ' '.join(str(v['answer']).split())[:40]; wrongs[k.casefold()] = (wrongs.get(k.casefold(), (k, 0))[0], wrongs.get(k.casefold(), (k, 0))[1] + 1)
+    top = sorted(wrongs.values(), key=lambda x: -x[1])[:3]
+    return {'right': right, 'wrong': wrong, 'none': none, 'total': right + wrong + none, 'top': top}
+
 def load_quizzes():
     """Liest alle quizze/*.json und prüft das Format. Fehlerhafte Fragen werden mit Hinweis übersprungen."""
     out = {}
@@ -69,6 +152,13 @@ def load_quizzes():
             print(f'FEHLER in {f.name}: {e}', flush=True); continue
         fragen = []
         for i, q in enumerate(data.get('fragen', []), 1):
+            if q.get('typ') == EG_TYPE:
+                eg = parse_eg(q); bild = q.get('bild') if isinstance(q.get('bild'), str) and IMAGE_NAME.match(q['bild']) else None
+                if eg and isinstance(q.get('frage'), str) and q['frage'].strip():
+                    fragen.append({'typ': EG_TYPE, 'eg': eg, 'frage': q['frage'].strip(), 'antworten': [], 'richtig': None, 'bild': bild,
+                                   'stufe': q.get('stufe') if q.get('stufe') in STUFEN else None})
+                else: print(f'Hinweis: {f.name}, Frage {i} (eingabe) hat ein ungültiges Format und wird übersprungen.', flush=True)
+                continue
             if q.get('typ') in DD_TYPES:
                 dd = parse_dd(q['typ'], q)
                 bild = q.get('bild') if isinstance(q.get('bild'), str) and IMAGE_NAME.match(q['bild']) else None
@@ -125,6 +215,13 @@ def quiz_id_from_title(titel):
 def quiz_file_content(q):
     out = {'titel': q['titel'], 'klasse': q['klasse'], 'fragen': []}
     for f in q['fragen']:
+        if f.get('typ') == EG_TYPE:
+            e = f['eg']; item = {'typ': EG_TYPE, 'frage': f['frage'], 'art': e['art'], 'loesungen': e['loesungen']}
+            if e['art'] == 'zahl' and e['toleranz']: item['toleranz'] = e['toleranz']
+            if e['einheit']: item['einheit'] = e['einheit']
+            if f.get('bild'): item['bild'] = f['bild']
+            if f.get('stufe'): item['stufe'] = f['stufe']
+            out['fragen'].append(item); continue
         if f.get('typ') in DD_TYPES:
             item = {'typ': f['typ'], 'frage': f['frage'], **{k: v for k, v in f['dd'].items()}}
             if f.get('bild'): item['bild'] = f['bild']
@@ -275,6 +372,12 @@ def quiz_from_lernarena(data, base=''):
     img = lambda b: (cache_lernarena_image(b, base) if isinstance(b, str) and b.startswith('https://')
                      else b if isinstance(b, str) and IMAGE_NAME.match(b) and (IMAGE_DIR / b).is_file() else None)
     for q in data.get("fragen") or []:
+        if q.get("typ") == EG_TYPE:
+            frage = str(q.get("frage") or "").strip(); eg = parse_eg(q.get("daten"))
+            if frage and eg:
+                fragen.append({"typ": EG_TYPE, "eg": eg, "frage": frage[:300], "antworten": [], "richtig": None, "bild": img(q.get("bild")),
+                               "abilder": None, "stufe": q.get("stufe") if q.get("stufe") in STUFEN else None})
+            continue
         if q.get("typ") in DD_TYPES:
             frage = str(q.get("frage") or "").strip(); dd = parse_dd(q["typ"], q.get("daten"), img)
             if frage and dd:
@@ -361,6 +464,7 @@ def build_questions(quiz_id, count, level='gemischt'):
     result = []
     for q in chosen:                      # Antworten mischen, richtige Antwort mitführen
         if q.get('typ') in DD_TYPES: result.append(shuffle_dd(q)); continue
+        if q.get('typ') == EG_TYPE: result.append({'typ': EG_TYPE, 'frage': q['frage'], 'bild': q['bild'], 'eg': q['eg'], 'antworten': [], 'richtig': None, 'abilder': None}); continue
         order = list(range(len(q['antworten']))); random.shuffle(order)
         ab = q.get('abilder')
         result.append({'frage': q['frage'], 'bild': q['bild'],
@@ -579,6 +683,11 @@ class Handler(BaseHTTPRequestHandler):
             dd=dd_public(q) if q and q.get('typ') in DD_TYPES else None,
             ddSolution=q['loesung'] if q and q.get('typ') in DD_TYPES and show_result else None,
             ddStats=dd_stats(q) if q and q.get('typ') in DD_TYPES and show_result else None,
+            eg={'art': q['eg']['art'], 'einheit': q['eg']['einheit']} if q and q.get('typ') == EG_TYPE else None,
+            egSolution=eg_show(q) if q and q.get('typ') == EG_TYPE and show_result else None,
+            egStats=eg_stats(q) if q and q.get('typ') == EG_TYPE and show_result and is_teacher else None,
+            myOk=(eg_check(q, me['answer']) if q and q.get('typ') == EG_TYPE and me and me['answer'] is not None else None) if show_result else None,
+            soloOk=(eg_check(q, solo['answer']) if q and q.get('typ') == EG_TYPE and solo and solo['answer'] is not None else None) if show_result else None,
             solo=solo is not None, soloMine=solo['answer'] if solo else None, untimed=phase in ('question', 'result') and (frozen if paused else end - now) > UNTIMED / 2,
             canEdit=bool(is_teacher and editor), quiz=quiz, quizTitle=room_quizzes()[quiz]['titel'] if quiz in room_quizzes() else '',
             quizzes=[{'id': k, 'titel': v['titel'], 'klasse': v['klasse'], 'anzahl': len(v['fragen']),
@@ -663,13 +772,14 @@ class Handler(BaseHTTPRequestHandler):
                 if a == 'solo_dd_draft': assert d.get('key') == admin, 'Keine Berechtigung.'
                 v = players.get(SOLO if a == 'solo_dd_draft' else d.get('token')); c = d.get('choice'); cq = questions[idx] if questions else {}
                 if v and v.get('ok') and not v.get('waiting') and phase == 'question' and not paused and d.get('idx') == idx \
-                        and d.get('roundid') == roundid and v['answer'] is None and cq.get('typ') in DD_TYPES and dd_valid(cq, c):
+                        and d.get('roundid') == roundid and v['answer'] is None and ((cq.get('typ') in DD_TYPES and dd_valid(cq, c)) or (cq.get('typ') == EG_TYPE and isinstance(c, str) and len(c) <= 60)):
                     v['dd_draft'] = c; v['away'] = False
                 return self.reply({'ok': True})
             if a in ('answer', 'solo_answer'):
                 if a == 'solo_answer': assert d.get('key') == admin, 'Keine Berechtigung.'
                 v = players.get(SOLO if a == 'solo_answer' else d.get('token')); c = d.get('choice'); cq = questions[idx] if questions else {}
-                ok_choice = dd_valid(cq, c) if cq.get('typ') in DD_TYPES else (type(c) == int and 0 <= c < len(cq.get('antworten') or []))
+                ok_choice = dd_valid(cq, c) if cq.get('typ') in DD_TYPES else (isinstance(c, str) and 0 < len(c.strip()) <= 60) if cq.get('typ') == EG_TYPE else (type(c) == int and 0 <= c < len(cq.get('antworten') or []))
+                if cq.get('typ') == EG_TYPE and isinstance(c, str): c = ' '.join(c.split())[:40]
                 assert v and v.get('ok') and not v.get('waiting') and phase == 'question' and not paused and d.get('idx') == idx and v['answer'] is None \
                     and ok_choice and d.get('roundid') == roundid, 'Antwort nicht möglich.'
                 v['answer'] = c; v['away'] = False
@@ -764,6 +874,19 @@ def reveal():
                 v['answer'] = dr; v['answer_points'] = 500; v['dd_auto'] = True
             if v['answer'] is not None:
                 frac, _ = dd_check(q, v['answer']); pts = int(round(v.get('answer_points', 0) * frac))
+            if v.get('solo'):
+                v.setdefault('hist', {})[idx] = pts; v['score'] = sum(v['hist'].values())
+            else: v['score'] += pts
+            v['dd_points'] = pts
+        phase = 'result'; end = time.monotonic() + (UNTIMED if solo_only() else RESULT_TIME); return
+    if q.get('typ') == EG_TYPE:          # Eingabe: richtig oder falsch; Entwurf zählt, wenn die Zeit abläuft
+        distribution = []
+        for v in players.values():
+            if v.get('waiting') or not v.get('ok'): continue
+            dr = v.get('dd_draft')
+            if v['answer'] is None and isinstance(dr, str) and dr.strip():
+                v['answer'] = ' '.join(dr.split())[:40]; v['answer_points'] = 500; v['dd_auto'] = True
+            pts = v.get('answer_points', 0) if v['answer'] is not None and eg_check(q, v['answer']) else 0
             if v.get('solo'):
                 v.setdefault('hist', {})[idx] = pts; v['score'] = sum(v['hist'].values())
             else: v['score'] += pts
