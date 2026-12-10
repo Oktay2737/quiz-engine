@@ -291,6 +291,15 @@ SOLO = '__solo__'   # Platz der Lehrkraft im Solo-Test (nur über den Lehrerschl
 RESULT_TIME = 10; PLAYER_TIMEOUT = 15; TEACHER_TIMEOUT = 25; TEACHER_CLOSE_GRACE = 8; REJOIN_AFTER = 6
 LOBBY_TIMEOUT = 60   # Warteraum: erst nach 60 s ohne Verbindung entfernen (langsame Schulrechner)
 NAME_OK = re.compile(r'^[^\W_][\w .-]{0,10}[^\W_]$')   # 2–12 Zeichen
+
+def nice_name(n):
+    """Spitzname einheitlich schreiben: jeder Namensteil mit großem Anfangsbuchstaben, Rest klein (ali can -> Ali Can, ANNA-LENA -> Anna-Lena)."""
+    def part(p):
+        if not p: return p
+        first = p[0].upper() if len(p[0].upper()) == 1 else p[0]
+        rest = ''.join('i' if c == 'İ' else (c.lower() if len(c.lower()) == 1 else c) for c in p[1:])
+        return first + rest
+    return ''.join(x if x in (' ', '-', '.') else part(x) for x in re.split(r'([ .-])', n))
 PAGE = (BASE / 'static' / 'spiel.html').read_text(encoding='utf8')
 # Avatare (selbst gezeichnete SVGs). Jeder Avatar darf in einem Raum nur einmal vergeben sein.
 AVATARS = json.loads((BASE / 'static' / 'avatare.json').read_text(encoding='utf8'))
@@ -714,7 +723,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e: self.reply({'error': str(e) or 'Ungültige Anfrage.'}, 400)
 
     def join(self, d):
-        name = ' '.join(str(d.get('name', '')).split())
+        name = nice_name(' '.join(str(d.get('name', '')).split()))
         assert phase in ('lobby', 'question', 'result') and d.get('pin') == pin, 'Spiel-PIN ungültig.'
         assert NAME_OK.match(name), 'Spitzname: 2 bis 12 Buchstaben oder Ziffern, keine Emojis.'
         device = d.get('device'); assert isinstance(device, str) and len(device) == 48, 'Browserkennung fehlt.'
