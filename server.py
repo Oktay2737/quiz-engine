@@ -417,6 +417,8 @@ def unique_pin():
         p = str(secrets.randbelow(900000) + 100000)
         if p not in used: return p
 
+room_la = {}   # Raum-Schlüssel -> LernArena-Adresse (nur aus /launch, nur vertrauenswürdige Herkunft)
+
 @contextmanager
 def room_context(key):
     globals().update(rooms[key])
@@ -578,6 +580,7 @@ class Handler(BaseHTTPRequestHandler):
                 try: k = new_room(quizzes={"la_" + game_id.replace("-", ""): qz})
                 except ValueError as e: return self.reply({"error": str(e)}, 503)
                 room_owners[k] = uid; pending_rooms[k] = time.monotonic() + 300
+                room_la[k] = self.headers.get("Origin")   # „Zurück zur LernArena“
                 return self.reply({"url": "/lehrer?key=" + k, "pin": rooms[k]["pin"]})
         with lock:
             k = next((k for k, v in room_owners.items() if v == uid and k in rooms and not rooms[k]['own']), None)
@@ -698,7 +701,7 @@ class Handler(BaseHTTPRequestHandler):
             myOk=(eg_check(q, me['answer']) if q and q.get('typ') == EG_TYPE and me and me['answer'] is not None else None) if show_result else None,
             soloOk=(eg_check(q, solo['answer']) if q and q.get('typ') == EG_TYPE and solo and solo['answer'] is not None else None) if show_result else None,
             solo=solo is not None, soloMine=solo['answer'] if solo else None, untimed=phase in ('question', 'result') and (frozen if paused else end - now) > UNTIMED / 2,
-            canEdit=bool(is_teacher and editor), quiz=quiz, quizTitle=room_quizzes()[quiz]['titel'] if quiz in room_quizzes() else '',
+            canEdit=bool(is_teacher and editor), la=(room_la.get(key) if is_teacher else None), quiz=quiz, quizTitle=room_quizzes()[quiz]['titel'] if quiz in room_quizzes() else '',
             quizzes=[{'id': k, 'titel': v['titel'], 'klasse': v['klasse'], 'anzahl': len(v['fragen']),
                       'stufen': {st: sum(1 for f in v['fragen'] if f['stufe'] == st) for st in STUFEN}} for k, v in room_quizzes().items()] if is_teacher and phase == 'lobby' else []))
 
@@ -941,7 +944,7 @@ def clock():
                     pending_rooms.pop(k, None)
                 with room_context(k): tick()
                 if rooms[k]['teacher_last_seen'] is None:
-                    del rooms[k]; room_owners.pop(k, None); pending_rooms.pop(k, None)
+                    del rooms[k]; room_owners.pop(k, None); pending_rooms.pop(k, None); room_la.pop(k, None)
         time.sleep(.05)
 
 if __name__ == '__main__':
