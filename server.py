@@ -274,6 +274,9 @@ if not QUIZZES: raise SystemExit('Keine Quizdateien in quizze/ gefunden.')
 FIRST_QUIZ = next(iter(QUIZZES))
 COUNTS = (5, 10, 15, 20, 30, 0)          # 0 = alle Fragen
 DURATIONS = (10, 15, 20, 30, 45, 60)
+BOARD_MINUTES = (3, 5, 8, 10, 15, 20, 30)   # Tafelspiel als Wettbewerb: Spielzeit in Minuten
+BOARD_MAX_BYTES = 2 * 1024 * 1024
+BOARD_SCORE_RE = re.compile(r"lernarena['\"]?\s*:\s*['\"]score['\"]")   # Punkte-Meldung im Spiel (Protokoll v1)
 
 # ---------------------------------------------------------------- Raumzustand
 lock = threading.RLock()
@@ -282,6 +285,7 @@ admin = os.environ.get('ADMIN_KEY') or secrets.token_urlsafe(24)   # Lehrkraft m
 TEACHER_KEY = os.environ.get('TEACHER_KEY', '').strip()            # Kolleginnen und Kollegen: nur spielen
 ENTRY_KEYS = {admin: True, **({TEACHER_KEY: False} if TEACHER_KEY and TEACHER_KEY != admin else {})}
 editor = False
+board = None   # Tafelspiel-Wettbewerb: {'title', 'html'}; None = normales Quiz
 own = {}   # raumeigene Quizze (aus LernArena geladen); leer = Quizze aus quizze/*.json
 KICKED = {}   # Token -> Zeitpunkt: von der Lehrkraft entfernt (raumübergreifend)
 players = {}; rejected = {}; phase = 'lobby'; idx = 0; end = 0
@@ -307,7 +311,7 @@ AVATAR_IDS = [a['id'] for a in AVATARS]
 PAGE = PAGE.replace('/*AVATARE*/', 'const AVATARS=' + json.dumps(AVATARS, ensure_ascii=False) + ';')
 
 # All room state is switched only while holding the shared lock.
-ROOM_FIELDS = 'pin admin editor own players rejected phase idx end quiz questions duration roundid paused frozen distribution teacher_last_seen teacher_left_at'.split()
+ROOM_FIELDS = 'pin admin editor own board players rejected phase idx end quiz questions duration roundid paused frozen distribution teacher_last_seen teacher_left_at'.split()
 MASTER_KEY = admin
 rooms = {}
 def snapshot(): return {k: globals()[k] for k in ROOM_FIELDS}
@@ -346,6 +350,42 @@ def fetch_lernarena_quiz(token, project, game_id):
     except HTTPError as e:
         raise ValueError("Keine Berechtigung für dieses Spiel." if e.code in (401, 403) else "Spiel nicht gefunden." if e.code == 404 else "Spiel konnte nicht geladen werden.")
     except (URLError, TimeoutError): raise ValueError("LernArena ist gerade nicht erreichbar.")
+
+def fetch_lernarena_board(token, project, game_id):
+    """Lädt ein Tafelspiel (HTML) für den Wettbewerb. Die Datenbank entscheidet über die Rechte (RLS):
+    sichtbar sind veröffentlichte Spiele und eigene Entwürfe der Lehrkraft."""
+    base, key = project
+    headers = {"apikey": key, "Authorization": "Bearer " + token}
+    url = base + "/rest/v1/games?select=id,title,game_type,html_path,locked_at&id=eq." + game_id
+    try:
+        with urlopen(Request(url, headers=headers), timeout=15) as r: rows = json.load(r)
+    except HTTPError as e: raise ValueError("Keine Berechtigung für dieses Spiel." if e.code in (401, 403) else "Spiel konnte nicht geladen werden.")
+    except (URLError, TimeoutError, ValueError): raise ValueError("LernArena ist gerade nicht erreichbar.")
+    if len(rows) != 1: raise ValueError("Spiel nicht gefunden.")
+    g = rows[0]; path = g.get("html_path") or ""
+    if g.get("game_type") != "board_game" or not path: raise ValueError("Dieses Spiel ist kein Tafelspiel.")
+    if g.get("locked_at"): raise ValueError("Dieses Spiel ist gesperrt.")
+    if len(path) > 300 or ".." in path or path.startswith("/") or not re.fullmatch(r"[A-Za-z0-9._/\-]+", path): raise ValueError("Spieldatei ungültig.")
+    try:
+        with urlopen(Request(base + "/storage/v1/object/public/board-games/" + quote(path), headers={"User-Agent": "quiz-engine"}), timeout=15) as r:
+            data = r.read(BOARD_MAX_BYTES + 1)
+    except (HTTPError, URLError, TimeoutError, ValueError): raise ValueError("Spieldatei konnte nicht geladen werden.")
+    if len(data) > BOARD_MAX_BYTES: raise ValueError("Spieldatei ist zu groß.")
+    html = data.decode("utf-8", errors="replace")
+    if not BOARD_SCORE_RE.search(html):
+        raise ValueError("Dieses Spiel meldet keine Punkte und kann nicht als Wettbewerb gespielt werden.")
+    return {"title": str(g.get("title") or "Tafelspiel")[:80], "html": with_storage_shim(html)}
+
+# Im abgeschotteten iframe gibt es kein localStorage/sessionStorage. Viele Spiele speichern dort z. B. einen Rekord
+# und würden sonst abbrechen. Ersatz: Speicher im Arbeitsspeicher, nur solange die Seite offen ist.
+STORAGE_SHIM = ("<script>(function(){function mk(){var m={};return{getItem:function(k){k=String(k);return Object.prototype.hasOwnProperty.call(m,k)?m[k]:null},"
+                "setItem:function(k,v){m[String(k)]=String(v)},removeItem:function(k){delete m[String(k)]},clear:function(){m={}},"
+                "key:function(i){return Object.keys(m)[i]||null},get length(){return Object.keys(m).length}}}"
+                "['localStorage','sessionStorage'].forEach(function(n){try{window[n].length}catch(e){try{Object.defineProperty(window,n,{value:mk(),configurable:true})}catch(_){}}})})();</script>")
+
+def with_storage_shim(html):
+    m = re.search(r'<head[^>]*>', html, re.I) or re.search(r'<html[^>]*>', html, re.I) or re.search(r'<!doctype[^>]*>', html, re.I)
+    return html[:m.end()] + STORAGE_SHIM + html[m.end():] if m else STORAGE_SHIM + html
 
 # Bilder aus LernArena (Supabase Storage, Bucket quiz-images): einmal pro Spiel laden und hier zwischenspeichern,
 # damit nicht jedes Schülergerät die Datei bei Supabase abruft (spart Datenvolumen im kostenlosen Tarif).
@@ -432,11 +472,11 @@ def locate(key='', token='', join_pin=''):
         if join_pin and join_pin == r['pin']: return k
     return None
 
-def new_room(can_edit=False, quizzes=None):
+def new_room(can_edit=False, quizzes=None, board_game=None):
     if len(rooms) >= 50: raise ValueError('Zu viele Spielräume.')
     k = secrets.token_urlsafe(32)
-    rooms[k] = dict(pin=unique_pin(), admin=k, editor=can_edit and not quizzes, own=quizzes or {}, players={}, rejected={}, phase='lobby', idx=0, end=0, quiz=next(iter(quizzes)) if quizzes else FIRST_QUIZ, questions=[],
-                    duration=20, roundid=0, paused=False, frozen=0, distribution=[],
+    rooms[k] = dict(pin=unique_pin(), admin=k, editor=can_edit and not quizzes and not board_game, own=quizzes or {}, board=board_game, players={}, rejected={}, phase='lobby', idx=0, end=0, quiz=next(iter(quizzes)) if quizzes else FIRST_QUIZ, questions=[],
+                    duration=600 if board_game else 20, roundid=0, paused=False, frozen=0, distribution=[],
                     teacher_last_seen=time.monotonic(), teacher_left_at=None)
     return k
 
@@ -448,12 +488,12 @@ def player_status(v, now):
     """offline: keine Verbindung | away: anderes Fenster/Programm | nofs: kein Vollbild | '': alles in Ordnung"""
     if now - v['last_seen'] > PLAYER_TIMEOUT: return 'offline'
     if v.get('away'): return 'away'
-    if phase in ('question', 'result') and v.get('fs') is False: return 'nofs'
+    if phase in ('question', 'result', 'playing') and v.get('fs') is False: return 'nofs'
     return ''
 
 def set_away(v, away):
     """Merkt, ob ein Schüler das Spielfenster verlassen hat. Gezählt wird nur während eines laufenden Spiels."""
-    if away and not v.get('away') and phase in ('question', 'result'): v['left'] = v.get('left', 0) + 1
+    if away and not v.get('away') and phase in ('question', 'result', 'playing'): v['left'] = v.get('left', 0) + 1
     v['away'] = away
 
 def build_questions(quiz_id, count, level='gemischt'):
@@ -571,6 +611,17 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length", 0) or 0); body = json.loads(self.rfile.read(n)) if 0 < n < 4096 else {}
         except ValueError: body = {}
         game_id = body.get("game_id") if isinstance(body, dict) else None
+        if game_id is not None and body.get("mode") == "board":   # Tafelspiel als Wettbewerb
+            try: game_id = str(uuid.UUID(str(game_id)))
+            except ValueError: return self.reply({"error": "Ungültiges Spiel."}, 400)
+            try: bg = fetch_lernarena_board(token, project, game_id)
+            except ValueError as e: return self.reply({"error": str(e)}, 403)
+            with lock:
+                try: k = new_room(board_game=bg)
+                except ValueError as e: return self.reply({"error": str(e)}, 503)
+                room_owners[k] = uid; pending_rooms[k] = time.monotonic() + 300
+                room_la[k] = self.headers.get("Origin")
+                return self.reply({"url": "/lehrer?key=" + k, "pin": rooms[k]["pin"]})
         if game_id is not None:
             try: game_id = str(uuid.UUID(str(game_id)))
             except ValueError: return self.reply({"error": "Ungültiges Spiel."}, 400)
@@ -603,7 +654,7 @@ class Handler(BaseHTTPRequestHandler):
             for t, v in list(join_tickets.items()):
                 if v[0] < now: join_tickets.pop(t, None)
             k = locate(join_pin=p)
-            if not k or rooms[k]['phase'] not in ('lobby', 'question', 'result') or (k not in pending_rooms and rooms[k]['teacher_last_seen'] is None):
+            if not k or rooms[k]['phase'] not in ('lobby', 'question', 'result', 'playing') or (k not in pending_rooms and rooms[k]['teacher_last_seen'] is None):
                 return self.reply({'error': 'Ungültige Spiel-PIN. Kein offener Spielraum gefunden.'}, 404)
             if len(join_tickets) >= 1000: return self.reply({'error': 'Bitte versuche es gleich erneut.'}, 429)
             t = secrets.token_urlsafe(32); join_tickets[t] = (now + 60, k, p, name.strip())
@@ -651,6 +702,19 @@ class Handler(BaseHTTPRequestHandler):
                 qid = q.get('id', [''])[0]
                 if qid not in QUIZZES: return self.reply({'error': 'Quiz nicht gefunden.'}, 404)
                 return self.reply({'id': qid, **QUIZZES[qid], 'status': github_status.get(qid, ''), 'github': bool(GITHUB_TOKEN)})
+        if u.path == '/brett':   # Tafelspiel-Datei des Raums (nur für Teilnehmende während des Spiels und die Lehrkraft)
+            with lock:
+                room = locate(key, token)
+                r = rooms.get(room) if room else None
+                ok = r and r['board'] and (key == r['admin'] or (token in r['players'] and r['players'][token].get('ok') and r['phase'] == 'playing'))
+                html = r['board']['html'] if ok else None
+            if not html: return self.reply('<meta charset="utf-8"><p style="font:20px Arial">Das Spiel ist gerade nicht verfügbar.</p>', 403, html=True)
+            data = html.encode(); self.send_response(200)
+            self.send_header('Content-Type', 'text/html; charset=utf-8'); self.send_header('Cache-Control', 'no-store')
+            # eigener, abgeschotteter Ursprung: das Spiel kann nicht auf Quiz-Engine-Daten zugreifen
+            self.send_header('Content-Security-Policy', 'sandbox allow-scripts allow-modals')
+            self.send_header('Referrer-Policy', 'no-referrer'); self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data); return
         if u.path != '/state': return self.reply({}, 404)
         with lock:
             room = locate(key, token)
@@ -674,6 +738,7 @@ class Handler(BaseHTTPRequestHandler):
         if is_teacher:
             teacher_last_seen = now; teacher_left_at = None; pending_rooms.pop(key, None)
             if SOLO in players: players[SOLO]['last_seen'] = now
+        if board: return self.board_state(is_teacher, me, now, was_rejected)
         solo = players.get(SOLO) if is_teacher else None
         roster = sorted([{'id': v['id'], 'name': v['name'], 'avatar': v.get('avatar', ''), 'score': v['score'], 'status': player_status(v, now), 'left': v.get('left', 0)} for v in players.values() if v.get('ok')], key=lambda x: -x['score'])
         pending = [{'id': v['id'], 'name': v['name'], 'avatar': v.get('avatar', '')} for v in players.values() if not v.get('ok')] if is_teacher else []
@@ -705,6 +770,49 @@ class Handler(BaseHTTPRequestHandler):
             quizzes=[{'id': k, 'titel': v['titel'], 'klasse': v['klasse'], 'anzahl': len(v['fragen']),
                       'stufen': {st: sum(1 for f in v['fragen'] if f['stufe'] == st) for st in STUFEN}} for k, v in room_quizzes().items()] if is_teacher and phase == 'lobby' else []))
 
+    def board_state(self, is_teacher, me, now, was_rejected):
+        """Zustand für den Tafelspiel-Wettbewerb. Schüler sehen während des Spiels nur ihre eigenen Punkte."""
+        rank = sorted([v for v in players.values() if v.get('ok')], key=lambda v: (-v['score'], v.get('done_at') if v.get('done') else 1e9, v['name'].casefold()))
+        show_all = is_teacher or phase in ('lobby', 'finished')
+        roster = [{'id': v['id'], 'name': v['name'], 'avatar': v.get('avatar', ''), 'score': v['score'] if phase != 'lobby' else 0, 'max': v.get('bmax', 0),
+                   'done': bool(v.get('done')), 'status': player_status(v, now), 'left': v.get('left', 0)} for v in rank] if show_all else []
+        pending = [{'id': v['id'], 'name': v['name'], 'avatar': v.get('avatar', '')} for v in players.values() if not v.get('ok')] if is_teacher else []
+        okp = [v for v in players.values() if v.get('ok')]
+        self.reply(dict(mode='board', boardTitle=board['title'], phase=phase, roundid=roundid, pin=pin if is_teacher else '', players=roster,
+                        valid=me is not None, myName=me['name'] if me else '', myAvatar=me.get('avatar', '') if me else '',
+                        myScore=me['score'] if me else 0, myMax=me.get('bmax', 0) if me else 0, myDone=bool(me and me.get('done')),
+                        myRank=(rank.index(me) + 1) if me and me in rank and phase == 'finished' else None,
+                        pendingMe=bool(me and not me.get('ok')), rejected=was_rejected, pending=pending,
+                        done=sum(1 for v in okp if v.get('done')), total=len(okp), paused=False,
+                        remaining=max(0, end - now) if phase == 'playing' else 0, timerTotal=duration,
+                        la=(room_la.get(admin) if is_teacher else None), quizTitle=board['title'], quizzes=[], canEdit=False,
+                        question='', answers=[], idx=0, solo=False, untimed=False, waiting=False))
+
+    def board_action(self, d, a):
+        global phase, end, duration, roundid, teacher_last_seen, teacher_left_at
+        if a == 'board_score':
+            v = players.get(d.get('token')); sc = d.get('score'); mx = d.get('max')
+            if not (v and v.get('ok') and phase == 'playing' and d.get('roundid') == roundid and not v.get('done')): return self.reply({'ok': False})
+            assert type(sc) in (int, float) and type(mx) in (int, float) and 0 < mx <= 10 ** 6 and 0 <= sc <= mx, 'Ungültige Punkte.'
+            v['score'] = int(round(sc)); v['bmax'] = int(round(mx)); v['away'] = False; v['last_seen'] = time.monotonic()
+            if d.get('done'): v['done'] = True; v['done_at'] = round(time.monotonic() - (end - duration), 1)
+            return self.reply({'ok': True})
+        assert d.get('key') == admin, 'Keine Berechtigung.'
+        if a == 'start' and phase == 'lobby':
+            m = d.get('minutes'); assert m in BOARD_MINUTES, 'Ungültige Spielzeit.'
+            assert any(v.get('ok') for v in players.values()), 'Bitte zuerst mindestens einen Teilnehmer zulassen.'
+            duration = m * 60; roundid += 1; end = time.monotonic() + duration; phase = 'playing'
+            for v in players.values(): v.update(score=0, bmax=0, done=False, done_at=None, left=0, waiting=False)
+        elif a == 'board_finish' and phase == 'playing':
+            phase = 'finished'
+        elif (a == 'again' and phase == 'finished') or (a == 'restart' and phase in ('playing', 'finished')):
+            phase = 'lobby'; end = 0; roundid += 1
+            for v in players.values(): v.update(score=0, bmax=0, done=False, done_at=None)
+        elif a == 'kickall':
+            clear_game(); teacher_last_seen = time.monotonic(); teacher_left_at = None
+        else: raise ValueError('Aktion nicht möglich.')
+        return self.reply({'ok': True})
+
     def do_POST(self):
         if self.path == '/launch': return self.launch()
         if self.path == '/resolve-pin': return self.resolve_pin()
@@ -727,7 +835,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def join(self, d):
         name = nice_name(' '.join(str(d.get('name', '')).split()))
-        assert phase in ('lobby', 'question', 'result') and d.get('pin') == pin, 'Spiel-PIN ungültig.'
+        assert phase in ('lobby', 'question', 'result', 'playing') and d.get('pin') == pin, 'Spiel-PIN ungültig.'
         assert NAME_OK.match(name), 'Spitzname: 2 bis 12 Buchstaben oder Ziffern, keine Emojis.'
         device = d.get('device'); assert isinstance(device, str) and len(device) == 48, 'Browserkennung fehlt.'
         now = time.monotonic()
@@ -780,6 +888,7 @@ class Handler(BaseHTTPRequestHandler):
                 assert d.get('key') == admin, 'Keine Berechtigung.'
                 teacher_left_at = time.monotonic(); return self.reply({'ok': True})
             if a == 'join': return self.join(d)
+            if board and a in ('board_score', 'start', 'board_finish', 'again', 'restart', 'kickall'): return self.board_action(d, a)
             if a in ('dd_draft', 'solo_dd_draft'):   # gelegte Karten zwischenspeichern; zählen, wenn die Zeit abläuft
                 if a == 'solo_dd_draft': assert d.get('key') == admin, 'Keine Berechtigung.'
                 v = players.get(SOLO if a == 'solo_dd_draft' else d.get('token')); c = d.get('choice'); cq = questions[idx] if questions else {}
@@ -928,6 +1037,12 @@ def tick():
                                        or (teacher_last_seen is not None and now - teacher_last_seen > TEACHER_TIMEOUT)):
         clear_game(); teacher_last_seen = None; teacher_left_at = None
     if paused: return
+    if board:
+        if phase == 'playing':
+            okp = [v for v in players.values() if v.get('ok')]
+            act = [v for v in okp if not v.get('done') and now - v['last_seen'] <= PLAYER_TIMEOUT]
+            if now >= end or (not act and any(v.get('done') for v in okp)): phase = 'finished'   # Zeit um oder alle verbundenen fertig
+        return
     if phase == 'question':
         act = [v for v in players.values() if active(v, now)]
         if (act and all(v['answer'] is not None for v in act)) or now >= end: reveal()
