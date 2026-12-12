@@ -61,6 +61,17 @@ def parse_dd(typ, d, image=None):
 
 
 EG_TYPE = 'eingabe'   # Eingabefrage: Zahl oder Text eintippen
+MF_TYPE = 'mehrfach'  # Mehrfachauswahl: 3–8 Antworten, mindestens 2 richtig, mindestens 1 falsch; Punkte nur, wenn alles stimmt
+
+def parse_mf(antworten, richtig):
+    """Prüft eine Mehrfachauswahl. Gibt (antworten, sortierte richtige Indizes) oder None zurück."""
+    if not isinstance(antworten, list) or not isinstance(richtig, list): return None
+    a = [str(x).strip()[:120] for x in antworten]
+    if not 3 <= len(a) <= 8 or not all(a) or len({x.casefold() for x in a}) != len(a): return None
+    if not all(type(r) == int and 0 <= r < len(a) for r in richtig): return None
+    r = sorted(set(richtig))
+    if len(r) != len(richtig) or not 2 <= len(r) <= len(a) - 1: return None
+    return a, r
 
 def eg_num(x):
     """Zahl aus einer Lösung (Datei/LernArena) als float, sonst None."""
@@ -159,6 +170,14 @@ def load_quizzes():
                                    'stufe': q.get('stufe') if q.get('stufe') in STUFEN else None})
                 else: print(f'Hinweis: {f.name}, Frage {i} (eingabe) hat ein ungültiges Format und wird übersprungen.', flush=True)
                 continue
+            if q.get('typ') == MF_TYPE:
+                mf = parse_mf(q.get('antworten'), q.get('richtig'))
+                bild = q.get('bild') if isinstance(q.get('bild'), str) and IMAGE_NAME.match(q['bild']) else None
+                if mf and isinstance(q.get('frage'), str) and q['frage'].strip():
+                    fragen.append({'typ': MF_TYPE, 'frage': q['frage'].strip(), 'antworten': mf[0], 'richtig': mf[1], 'bild': bild,
+                                   'stufe': q.get('stufe') if q.get('stufe') in STUFEN else None})
+                else: print(f'Hinweis: {f.name}, Frage {i} (mehrfach) hat ein ungültiges Format und wird übersprungen.', flush=True)
+                continue
             if q.get('typ') in DD_TYPES:
                 dd = parse_dd(q['typ'], q)
                 bild = q.get('bild') if isinstance(q.get('bild'), str) and IMAGE_NAME.match(q['bild']) else None
@@ -219,6 +238,11 @@ def quiz_file_content(q):
             e = f['eg']; item = {'typ': EG_TYPE, 'frage': f['frage'], 'art': e['art'], 'loesungen': e['loesungen']}
             if e['art'] == 'zahl' and e['toleranz']: item['toleranz'] = e['toleranz']
             if e['einheit']: item['einheit'] = e['einheit']
+            if f.get('bild'): item['bild'] = f['bild']
+            if f.get('stufe'): item['stufe'] = f['stufe']
+            out['fragen'].append(item); continue
+        if f.get('typ') == MF_TYPE:
+            item = {'typ': MF_TYPE, 'frage': f['frage'], 'antworten': f['antworten'], 'richtig': f['richtig']}
             if f.get('bild'): item['bild'] = f['bild']
             if f.get('stufe'): item['stufe'] = f['stufe']
             out['fragen'].append(item); continue
@@ -427,6 +451,15 @@ def quiz_from_lernarena(data, base=''):
                 fragen.append({"typ": EG_TYPE, "eg": eg, "frage": frage[:300], "antworten": [], "richtig": None, "bild": img(q.get("bild")),
                                "abilder": None, "stufe": q.get("stufe") if q.get("stufe") in STUFEN else None})
             continue
+        if q.get("typ") == MF_TYPE:
+            frage = str(q.get("frage") or "").strip(); d = q.get("daten") if isinstance(q.get("daten"), dict) else {}
+            mf = parse_mf(d.get("antworten"), d.get("richtig"))
+            if frage and mf:
+                bl = d.get("bilder") if isinstance(d.get("bilder"), list) else []
+                abilder = [img(bl[j]) if j < len(bl) else None for j in range(len(mf[0]))]
+                fragen.append({"typ": MF_TYPE, "frage": frage[:300], "antworten": mf[0], "richtig": mf[1], "bild": img(q.get("bild")),
+                               "abilder": abilder if any(abilder) else None, "stufe": q.get("stufe") if q.get("stufe") in STUFEN else None})
+            continue
         if q.get("typ") in DD_TYPES:
             frage = str(q.get("frage") or "").strip(); dd = parse_dd(q["typ"], q.get("daten"), img)
             if frage and dd:
@@ -518,6 +551,10 @@ def build_questions(quiz_id, count, level='gemischt'):
         if q.get('typ') == EG_TYPE: result.append({'typ': EG_TYPE, 'frage': q['frage'], 'bild': q['bild'], 'eg': q['eg'], 'antworten': [], 'richtig': None, 'abilder': None}); continue
         order = list(range(len(q['antworten']))); random.shuffle(order)
         ab = q.get('abilder')
+        if q.get('typ') == MF_TYPE:
+            result.append({'typ': MF_TYPE, 'frage': q['frage'], 'bild': q['bild'], 'antworten': [q['antworten'][i] for i in order],
+                           'richtig': sorted(order.index(r) for r in q['richtig']), 'abilder': [ab[i] for i in order] if ab else None})
+            continue
         result.append({'frage': q['frage'], 'bild': q['bild'],
                        'antworten': [q['antworten'][i] for i in order], 'richtig': order.index(q['richtig']),
                        'abilder': [ab[i] for i in order] if ab else None})
@@ -756,7 +793,7 @@ class Handler(BaseHTTPRequestHandler):
             paused=paused, timerTotal=RESULT_TIME if phase == 'result' else duration,
             remaining=max(0, frozen if paused else end - now),
             correct=q['richtig'] if q and show_result else None,
-            qtype=q.get('typ', 'auswahl') if q else 'auswahl',
+            qtype=q.get('typ', 'auswahl') if q else 'auswahl', mfCount=len(q['richtig']) if q and q.get('typ') == MF_TYPE else None,
             dd=dd_public(q) if q and q.get('typ') in DD_TYPES else None,
             ddSolution=q['loesung'] if q and q.get('typ') in DD_TYPES and show_result else None,
             ddStats=dd_stats(q) if q and q.get('typ') in DD_TYPES and show_result else None,
@@ -899,7 +936,11 @@ class Handler(BaseHTTPRequestHandler):
             if a in ('answer', 'solo_answer'):
                 if a == 'solo_answer': assert d.get('key') == admin, 'Keine Berechtigung.'
                 v = players.get(SOLO if a == 'solo_answer' else d.get('token')); c = d.get('choice'); cq = questions[idx] if questions else {}
-                ok_choice = dd_valid(cq, c) if cq.get('typ') in DD_TYPES else (isinstance(c, str) and 0 < len(c.strip()) <= 60) if cq.get('typ') == EG_TYPE else (type(c) == int and 0 <= c < len(cq.get('antworten') or []))
+                n_ans = len(cq.get('antworten') or [])
+                ok_choice = dd_valid(cq, c) if cq.get('typ') in DD_TYPES else (isinstance(c, str) and 0 < len(c.strip()) <= 60) if cq.get('typ') == EG_TYPE \
+                    else (isinstance(c, list) and 1 <= len(c) <= n_ans and all(type(x) == int and 0 <= x < n_ans for x in c) and len(set(c)) == len(c)) if cq.get('typ') == MF_TYPE \
+                    else (type(c) == int and 0 <= c < n_ans)
+                if cq.get('typ') == MF_TYPE and isinstance(c, list): c = sorted(c)
                 if cq.get('typ') == EG_TYPE and isinstance(c, str): c = ' '.join(c.split())[:40]
                 assert v and v.get('ok') and not v.get('waiting') and phase == 'question' and not paused and d.get('idx') == idx and v['answer'] is None \
                     and ok_choice and d.get('roundid') == roundid, 'Antwort nicht möglich.'
@@ -1012,6 +1053,18 @@ def reveal():
                 v.setdefault('hist', {})[idx] = pts; v['score'] = sum(v['hist'].values())
             else: v['score'] += pts
             v['dd_points'] = pts
+        phase = 'result'; end = time.monotonic() + (UNTIMED if solo_only() else RESULT_TIME); return
+    if q.get('typ') == MF_TYPE:          # Mehrfachauswahl: Punkte nur, wenn genau die richtigen Antworten gewählt sind
+        distribution = [0] * (len(q['antworten']) + 1)
+        for v in players.values():
+            if v.get('waiting') or not v.get('ok'): continue
+            if isinstance(v['answer'], list):
+                for x in v['answer']: distribution[x] += 1
+            else: distribution[len(q['antworten'])] += 1
+            pts = v.get('answer_points', 0) if v['answer'] == q['richtig'] else 0
+            if v.get('solo'):
+                v.setdefault('hist', {})[idx] = pts; v['score'] = sum(v['hist'].values())
+            else: v['score'] += pts
         phase = 'result'; end = time.monotonic() + (UNTIMED if solo_only() else RESULT_TIME); return
     distribution = [0] * (len(q['antworten']) + 1)
     for v in players.values():
