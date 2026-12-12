@@ -316,7 +316,9 @@ players = {}; rejected = {}; phase = 'lobby'; idx = 0; end = 0
 quiz = FIRST_QUIZ; questions = []; duration = 20; roundid = 0; paused = False; frozen = 0; distribution = []
 teacher_last_seen = None; teacher_left_at = None
 SOLO = '__solo__'   # Platz der Lehrkraft im Solo-Test (nur über den Lehrerschlüssel erreichbar)
-RESULT_TIME = 10; PLAYER_TIMEOUT = 15; TEACHER_TIMEOUT = 25; TEACHER_CLOSE_GRACE = 8; REJOIN_AFTER = 6
+RESULT_TIME = 10; PLAYER_TIMEOUT = 15
+TEACHER_TIMEOUT = 600   # Lehrkraft: 10 Minuten (Chrome bremst Hintergrund-Tabs auf 1 Abruf pro Minute)
+TEACHER_CLOSE_GRACE = 8; REJOIN_AFTER = 6
 LOBBY_TIMEOUT = 60   # Warteraum: erst nach 60 s ohne Verbindung entfernen (langsame Schulrechner)
 NAME_OK = re.compile(r'^[^\W_][\w .-]{0,10}[^\W_]$')   # 2–12 Zeichen
 
