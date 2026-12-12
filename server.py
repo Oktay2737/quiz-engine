@@ -168,7 +168,7 @@ def load_quizzes():
                 else: print(f'Hinweis: {f.name}, Frage {i} ({q["typ"]}) hat ein ungültiges Format und wird übersprungen.', flush=True)
                 continue
             ok = (isinstance(q.get('frage'), str) and q['frage'].strip()
-                  and isinstance(q.get('antworten'), list) and 2 <= len(q['antworten']) <= 4
+                  and isinstance(q.get('antworten'), list) and 2 <= len(q['antworten']) <= 8
                   and all(isinstance(a, str) and a.strip() for a in q['antworten'])
                   and isinstance(q.get('richtig'), int) and 0 <= q['richtig'] < len(q['antworten'])
                   and (q.get('bild') is None or (isinstance(q['bild'], str) and IMAGE_NAME.match(q['bild']))))
@@ -435,7 +435,7 @@ def quiz_from_lernarena(data, base=''):
             continue
         antworten = [str(a).strip() for a in (q.get("antworten") or [])]
         richtig = q.get("richtig"); frage = str(q.get("frage") or "").strip()
-        if not frage or not 2 <= len(antworten) <= 4 or not all(antworten) or not isinstance(richtig, int) or not 0 <= richtig < len(antworten): continue
+        if not frage or not 2 <= len(antworten) <= 8 or not all(antworten) or not isinstance(richtig, int) or not 0 <= richtig < len(antworten): continue
         bild = q.get("bild")
         if isinstance(bild, str) and bild.startswith('https://'): bild = cache_lernarena_image(bild, base)
         elif not (isinstance(bild, str) and IMAGE_NAME.match(bild) and (IMAGE_DIR / bild).is_file()): bild = None
