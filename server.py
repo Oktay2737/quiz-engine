@@ -203,7 +203,7 @@ def load_quizzes():
 
 def validate_quiz(data):
     """Prüft ein Quiz aus dem Editor. Gibt das bereinigte Quiz zurück oder wirft ValueError."""
-    if not isinstance(data, dict): raise ValueError('Ungültiges Quiz.')
+    if not isinstance(data, dict): raise ValueError('Ungültiges Spiel.')
     titel = str(data.get('titel') or '').strip()[:80]; klasse = str(data.get('klasse') or '').strip()[:10]
     if not titel: raise ValueError('Bitte einen Titel eingeben.')
     fragen = []
@@ -220,7 +220,7 @@ def validate_quiz(data):
         if bild is not None and not (isinstance(bild, str) and IMAGE_NAME.match(bild)): bild = None
         stufe = q.get('stufe') if q.get('stufe') in STUFEN else None
         fragen.append({'frage': frage, 'antworten': [antworten[j] for j in keep], 'richtig': keep.index(richtig), 'bild': bild, 'stufe': stufe})
-    if not fragen: raise ValueError('Das Quiz braucht mindestens eine Frage.')
+    if not fragen: raise ValueError('Das Spiel braucht mindestens eine Frage.')
     if len(fragen) > 200: raise ValueError('Höchstens 200 Fragen.')
     return {'titel': titel, 'klasse': klasse, 'fragen': fragen}
 
@@ -480,7 +480,7 @@ def quiz_from_lernarena(data, base=''):
                        "abilder": abilder if any(abilder) else None,
                        "stufe": q.get("stufe") if q.get("stufe") in STUFEN else None})
     if not fragen: raise ValueError("Dieses Spiel hat noch keine spielbaren Fragen.")
-    return {"titel": str(data.get("titel") or "Quiz")[:80], "klasse": "", "fragen": fragen}
+    return {"titel": str(data.get("titel") or "Spiel")[:80], "klasse": "", "fragen": fragen}
 
 def room_quizzes():
     """Quizze des aktuellen Raums: aus LernArena geladene Quizze, sonst die Quizze aus quizze/*.json."""
@@ -744,7 +744,7 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 if key not in rooms or not rooms[key]['editor']: return self.reply({'error': 'Keine Berechtigung.'}, 403)
                 qid = q.get('id', [''])[0]
-                if qid not in QUIZZES: return self.reply({'error': 'Quiz nicht gefunden.'}, 404)
+                if qid not in QUIZZES: return self.reply({'error': 'Spiel nicht gefunden.'}, 404)
                 return self.reply({'id': qid, **QUIZZES[qid], 'status': github_status.get(qid, ''), 'github': bool(GITHUB_TOKEN)})
         if u.path == '/brett':   # Tafelspiel-Datei des Raums (nur für Teilnehmende während des Spiels und die Lehrkraft)
             with lock:
