@@ -210,6 +210,11 @@ body.teacherActive .dd-paare .ddLabel,body.teacherActive .dd-sortieren .ddLabel{
 body.teacherActive #game .prompt img{height:clamp(50px,12vh,140px)!important}
 .dd-paare .ddBoard>.ddTargets,.dd-sortieren .ddBoard>.ddTargets{flex:0 1 auto;min-height:0}
 .ddActive>.ddBoard>.ddTargets{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+/* Paare (Schüler): alle Zeilen teilen sich die Höhe, nichts wird versteckt */
+body.ddMode:not(.teacherActive) .dd-paare .ddBoard>.ddTargets{flex:1 1 auto;grid-auto-rows:minmax(0,1fr)}
+body.ddMode:not(.teacherActive) .dd-paare .ddRow{min-height:0}
+body.ddMode:not(.teacherActive) .dd-paare .ddZone{min-height:0!important;height:100%;box-sizing:border-box;padding:2px}
+body.ddMode:not(.teacherActive) .dd-paare .ddZone .ddCard{min-height:0}
 body.teacherActive .dd-paare .ddBoard,body.teacherActive .dd-sortieren .ddBoard{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);align-items:start;gap:10px}
 body.teacherActive .dd-paare .ddBoard>.ddTitle,body.teacherActive .dd-sortieren .ddBoard>.ddTitle{grid-column:1/-1}
 body.teacherActive .dd-paare .ddZone{min-height:clamp(24px,4.2vh,64px)!important;padding:1px;border-width:2px}
@@ -2681,7 +2686,7 @@ function renderBoard(s){document.body.classList.add('boardRoom');
  if(teacher){button('Spiel zurücksetzen',()=>post('again'));button('Neue Gruppe',()=>post('kickall'));laButton(s)}}
 let boardFrame=null,boardKey='',boardSend=null,boardSendT=0,boardSending=false;
 function syncBoard(s){const play=!teacher&&s.mode==='board'&&s.valid&&!s.pendingMe&&s.phase==='playing'&&!s.myDone;
- document.body.classList.toggle('playing',!teacher&&s.mode==='board'&&s.valid&&s.phase==='playing');
+ if(s.mode==='board')document.body.classList.toggle('playing',!teacher&&s.valid&&s.phase==='playing');
  if(s.mode!=='board')document.body.classList.remove('boardRoom');
  if(teacher&&$('btimer')){$('btimer').textContent=mmss(s.remaining);if($('fill'))$('fill').style.width=Math.max(0,Math.min(100,100*s.remaining/(s.timerTotal||1)))+'%'}
  if(!teacher&&$('btimer'))$('btimer').textContent=mmss(s.remaining);
