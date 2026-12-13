@@ -493,6 +493,10 @@ def unique_pin():
         if p not in used: return p
 
 room_la = {}   # Raum-Schlüssel -> LernArena-Adresse (nur aus /launch, nur vertrauenswürdige Herkunft)
+room_lang = {}   # Raum-Schlüssel -> (Sprache des Spiels für Schüler, Oberflächensprache der Lehrkraft)
+def lang_code(x, default='de'):
+    x = str(x or '').strip().lower()[:2]
+    return x if len(x) == 2 and x.isascii() and x.isalpha() else default
 
 @contextmanager
 def room_context(key):
@@ -650,6 +654,7 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length", 0) or 0); body = json.loads(self.rfile.read(n)) if 0 < n < 4096 else {}
         except ValueError: body = {}
         game_id = body.get("game_id") if isinstance(body, dict) else None
+        langs = (lang_code(body.get('lang')), lang_code(body.get('ui'))) if isinstance(body, dict) else ('de', 'de')
         if game_id is not None and body.get("mode") == "board":   # Tafelspiel als Wettbewerb
             try: game_id = str(uuid.UUID(str(game_id)))
             except ValueError: return self.reply({"error": "Ungültiges Spiel."}, 400)
@@ -659,7 +664,7 @@ class Handler(BaseHTTPRequestHandler):
                 try: k = new_room(board_game=bg)
                 except ValueError as e: return self.reply({"error": str(e)}, 503)
                 room_owners[k] = uid; pending_rooms[k] = time.monotonic() + 300
-                room_la[k] = self.headers.get("Origin")
+                room_la[k] = self.headers.get("Origin"); room_lang[k] = langs
                 return self.reply({"url": "/lehrer?key=" + k, "pin": rooms[k]["pin"]})
         if game_id is not None:
             try: game_id = str(uuid.UUID(str(game_id)))
@@ -670,7 +675,7 @@ class Handler(BaseHTTPRequestHandler):
                 try: k = new_room(quizzes={"la_" + game_id.replace("-", ""): qz})
                 except ValueError as e: return self.reply({"error": str(e)}, 503)
                 room_owners[k] = uid; pending_rooms[k] = time.monotonic() + 300
-                room_la[k] = self.headers.get("Origin")   # „Zurück zur LernArena“
+                room_la[k] = self.headers.get("Origin"); room_lang[k] = langs   # „Zurück zur LernArena“
                 return self.reply({"url": "/lehrer?key=" + k, "pin": rooms[k]["pin"]})
         with lock:
             k = next((k for k, v in room_owners.items() if v == uid and k in rooms and not rooms[k]['own']), None)
@@ -733,8 +738,8 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == '/avatars':
             p = q.get('pin', [''])[0]
             with lock:
-                r = next((r for r in rooms.values() if r['pin'] == p), None)
-                return self.reply({'taken': sorted({v.get('avatar') for v in r['players'].values()} - {None, ''}) if r else []})
+                rk = next((k for k, r in rooms.items() if r['pin'] == p), None); r = rooms.get(rk) if rk else None
+                return self.reply({'taken': sorted({v.get('avatar') for v in r['players'].values()} - {None, ''}) if r else [], 'lang': room_lang.get(rk, ('de', 'de'))[0] if r else None})
         if u.path == '/quiz':
             with lock:
                 if key not in rooms or not rooms[key]['editor']: return self.reply({'error': 'Keine Berechtigung.'}, 403)
@@ -805,7 +810,7 @@ class Handler(BaseHTTPRequestHandler):
             myOk=(eg_check(q, me['answer']) if q and q.get('typ') == EG_TYPE and me and me['answer'] is not None else None) if show_result else None,
             soloOk=(eg_check(q, solo['answer']) if q and q.get('typ') == EG_TYPE and solo and solo['answer'] is not None else None) if show_result else None,
             solo=solo is not None, soloMine=solo['answer'] if solo else None, untimed=phase in ('question', 'result') and (frozen if paused else end - now) > UNTIMED / 2,
-            canEdit=bool(is_teacher and editor), la=(room_la.get(key) if is_teacher else None), quiz=quiz, quizTitle=room_quizzes()[quiz]['titel'] if quiz in room_quizzes() else '',
+            canEdit=bool(is_teacher and editor), la=(room_la.get(key) if is_teacher else None), lang=room_lang.get(admin, ('de', 'de'))[0], uiLang=room_lang.get(admin, ('de', 'de'))[1], quiz=quiz, quizTitle=room_quizzes()[quiz]['titel'] if quiz in room_quizzes() else '',
             quizzes=[{'id': k, 'titel': v['titel'], 'klasse': v['klasse'], 'anzahl': len(v['fragen']),
                       'stufen': {st: sum(1 for f in v['fragen'] if f['stufe'] == st) for st in STUFEN}} for k, v in room_quizzes().items()] if is_teacher and phase == 'lobby' else []))
 
@@ -824,7 +829,7 @@ class Handler(BaseHTTPRequestHandler):
                         pendingMe=bool(me and not me.get('ok')), rejected=was_rejected, pending=pending,
                         done=sum(1 for v in okp if v.get('done')), total=len(okp), paused=False,
                         remaining=max(0, end - now) if phase == 'playing' else 0, timerTotal=duration,
-                        la=(room_la.get(admin) if is_teacher else None), quizTitle=board['title'], quizzes=[], canEdit=False,
+                        la=(room_la.get(admin) if is_teacher else None), lang=room_lang.get(admin, ('de', 'de'))[0], uiLang=room_lang.get(admin, ('de', 'de'))[1], quizTitle=board['title'], quizzes=[], canEdit=False,
                         question='', answers=[], idx=0, solo=False, untimed=False, waiting=False))
 
     def board_action(self, d, a):
@@ -1114,7 +1119,7 @@ def clock():
                     pending_rooms.pop(k, None)
                 with room_context(k): tick()
                 if rooms[k]['teacher_last_seen'] is None:
-                    del rooms[k]; room_owners.pop(k, None); pending_rooms.pop(k, None); room_la.pop(k, None)
+                    del rooms[k]; room_owners.pop(k, None); pending_rooms.pop(k, None); room_la.pop(k, None); room_lang.pop(k, None)
         time.sleep(.05)
 
 if __name__ == '__main__':
