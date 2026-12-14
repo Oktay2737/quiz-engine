@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bericht</title>
+<style>
+*{box-sizing:border-box}
+body{font:15px/1.4 Arial,Helvetica,sans-serif;color:#1e2a3a;margin:0;background:#eef2f7}
+.page{max-width:900px;margin:0 auto;background:#fff;padding:28px 34px 40px}
+.bar{position:sticky;top:0;z-index:5;display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;max-width:900px;margin:0 auto;background:#1e2761;color:#fff;padding:10px 34px}
+.bar button{font:bold 16px Arial;padding:9px 20px;border:0;border-radius:8px;background:#ffd23f;color:#1e2761;cursor:pointer}
+.bar label{font-size:15px;cursor:pointer}
+h1{font-size:24px;margin:0 0 4px}
+.meta{color:#5b6b80;margin-bottom:18px}
+h2{font-size:19px;margin:26px 0 10px;border-bottom:2px solid #1e2761;padding-bottom:4px}
+.kpis{display:flex;gap:12px;flex-wrap:wrap}
+.kpi{flex:1 1 150px;border:1px solid #d5deea;border-radius:10px;padding:10px 12px}
+.kpi b{display:block;font-size:26px}
+table{border-collapse:collapse;width:100%}.q table td:first-child,.q table th:first-child{width:34px}.q table td:nth-child(3),.q table td:nth-child(4){width:90px}
+td,th{border-bottom:1px solid #e3e9f1;padding:5px 6px;text-align:left;vertical-align:top}
+th{background:#f3f6fa;font-size:13px}
+.num{text-align:right;white-space:nowrap}
+.q{border:1px solid #d5deea;border-radius:10px;padding:12px 14px;margin:12px 0;break-inside:avoid;page-break-inside:avoid}
+.qh{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:#5b6b80}
+.qt{font-weight:bold;font-size:16px;margin:6px 0 8px;white-space:pre-line}
+.qimg{max-height:100px;max-width:220px;display:block;margin:4px 0 8px;border-radius:6px}
+.oimg{max-height:40px;max-width:70px;vertical-align:middle;margin-right:6px}
+.ok{color:#15803d;font-weight:bold}
+.st{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}
+.chip{border-radius:999px;padding:2px 10px;font-size:13px;background:#eef2f7}
+.c-right{background:#dcfce7}.c-part{background:#fef3c7}.c-wrong{background:#fee2e2}.c-none{background:#e5e7eb}
+.meter{height:10px;background:#e5e7eb;border-radius:6px;overflow:hidden;margin:4px 0 2px}
+.meter i{display:block;height:100%;background:#16a34a}
+.low .meter i{background:#dc2626}.mid .meter i{background:#f59e0b}
+.small{font-size:13px;color:#5b6b80}
+.names{font-size:13px;margin-top:6px}
+body.noNames .names,body.noNames .rankSec{display:none}
+.weak li{margin:4px 0}
+@media print{body{background:#fff}.bar{display:none}.page{padding:0;max-width:none}h2{break-after:avoid}}
+</style></head><body>
+<div class="bar"><span id="barTitle">Bericht</span><label><input type="checkbox" id="hideNames"> <span id="hideLbl">Namen ausblenden</span></label><button id="pdf">Als PDF speichern</button></div>
+<div class="page" id="out"><p id="loading">…</p></div>
+<script>
+const T={
+de:{title:'Bericht',pdf:'Als PDF speichern',hide:'Namen ausblenden',date:'Gespielt am',players:'Teilnehmende',questions:'Fragen',success:'Erfolg gesamt',summary:'Überblick',byLevel:'Nach Schwierigkeit',byType:'Nach Fragetyp',weak:'Diese Fragen solltest du wiederholen',noWeak:'Keine Frage unter 70 % Erfolg. Gut gemacht!',detail:'Alle Fragen',ranking:'Rangliste',name:'Name',points:'Punkte',q:'Frage',right:'Ganz richtig',part:'Teilweise richtig',wrong:'Falsch',none:'Keine Antwort',answer:'Antwort',count:'Anzahl',solution:'Richtige Lösung',topWrong:'Häufige falsche Antworten',missed:'Am häufigsten falsch oder nicht gelegt',leicht:'leicht',mittel:'mittel',schwer:'schwer',nolevel:'ohne Stufe',auswahl:'Multiple Choice',mehrfach:'Mehrfachauswahl',eingabe:'Eingabe',zuordnen:'Zuordnen',sortieren:'Sortieren',paare:'Paare',empty:'Noch keine Ergebnisse. Der Bericht füllt sich, sobald Fragen aufgelöst wurden.',err:'Der Bericht ist nicht mehr verfügbar. Er bleibt nur erhalten, solange das Spiel geöffnet ist.',of:'von',succ:'Erfolg',hint:'Erfolg = ganz richtig + halb für teilweise richtig.',notPlayed:'Nicht gespielt'},
+en:{title:'Report',pdf:'Save as PDF',hide:'Hide names',date:'Played on',players:'Participants',questions:'Questions',success:'Overall success',summary:'Overview',byLevel:'By difficulty',byType:'By question type',weak:'You should revise these questions',noWeak:'No question below 70 % success. Well done!',detail:'All questions',ranking:'Ranking',name:'Name',points:'Points',q:'Question',right:'Fully correct',part:'Partly correct',wrong:'Wrong',none:'No answer',answer:'Answer',count:'Count',solution:'Correct solution',topWrong:'Common wrong answers',missed:'Most often misplaced or not placed',leicht:'easy',mittel:'medium',schwer:'hard',nolevel:'no level',auswahl:'Multiple choice',mehrfach:'Multiple select',eingabe:'Input',zuordnen:'Sort to fields',sortieren:'Order',paare:'Pairs',empty:'No results yet. The report fills up as soon as questions have been revealed.',err:'The report is no longer available. It only exists while the game is open.',of:'of',succ:'Success',hint:'Success = fully correct + half for partly correct.',notPlayed:'Not played'},
+tr:{title:'Rapor',pdf:'PDF olarak kaydet',hide:'İsimleri gizle',date:'Oynanma tarihi',players:'Katılımcı',questions:'Soru',success:'Genel başarı',summary:'Genel bakış',byLevel:'Zorluğa göre',byType:'Soru türüne göre',weak:'Tekrar etmen gereken sorular',noWeak:'Başarısı %70\'in altında soru yok. Tebrikler!',detail:'Tüm sorular',ranking:'Sıralama',name:'Ad',points:'Puan',q:'Soru',right:'Tamamen doğru',part:'Kısmen doğru',wrong:'Yanlış',none:'Cevap yok',answer:'Cevap',count:'Sayı',solution:'Doğru çözüm',topWrong:'Sık verilen yanlış cevaplar',missed:'En sık yanlış yerleştirilen veya yerleştirilmeyen',leicht:'kolay',mittel:'orta',schwer:'zor',nolevel:'seviyesiz',auswahl:'Çoktan seçmeli',mehrfach:'Çoklu seçim',eingabe:'Yazılı cevap',zuordnen:'Alanlara yerleştirme',sortieren:'Sıralama',paare:'Eşleştirme',empty:'Henüz sonuç yok. Sorular cevaplandıkça rapor dolar.',err:'Rapor artık mevcut değil. Rapor sadece oyun açıkken saklanır.',of:'/',succ:'Başarı',hint:'Başarı = tamamen doğru + kısmen doğrunun yarısı.',notPlayed:'Oynanmadı'}};
+const P=new URLSearchParams(location.search),KEY=P.get('key')||'';
+let L=T[(P.get('lang')||'de').slice(0,2)]||T.en;
+const esc=x=>String(x??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
+const pct=(a,b)=>b?Math.round(100*a/b):0;const fp=n=>(document.documentElement.lang==='tr'?'%'+n:n+' %');
+function cnt(q){const c={right:0,part:0,wrong:0,none:0};q.rows.forEach(r=>c[r.status]++);c.total=q.rows.length;c.succ=c.total?(c.right+c.part/2)/c.total:0;return c}
+function meter(v){const p=Math.round(v*100);return `<div class="${p<50?'low':p<70?'mid':''}"><div class="meter"><i style="width:${p}%"></i></div></div>`}
+function apply(){document.title=L.title;document.documentElement.lang=(P.get('lang')||'de').slice(0,2);barTitle.textContent=L.title;hideLbl.textContent=L.hide;pdf.textContent=L.pdf}
+async function load(){
+ let d;try{const r=await fetch('/bericht-daten?key='+encodeURIComponent(KEY),{cache:'no-store'});d=await r.json();if(!r.ok)throw 0}catch(_){apply();out.innerHTML=`<p>${esc(L.err)}</p>`;return}
+ if(!P.get('lang')&&d.lang)L=T[d.lang]||T.en;apply();
+ const Q=d.questions||[];if(!Q.length){out.innerHTML=`<h1>${esc(d.title||L.title)}</h1><p>${esc(L.empty)}</p>`;return}
+ const cs=Q.map(cnt),nP=Math.max(0,...cs.map(c=>c.total),(d.ranking||[]).length),tot=cs.reduce((a,c)=>a+c.succ,0)/cs.length;
+ let h=`<h1>${esc(d.title)}</h1><div class="meta">${esc(L.date)}: ${esc(d.date)}</div>`;
+ h+=`<h2>${esc(L.summary)}</h2><div class="kpis"><div class="kpi"><b>${fp(pct(tot,1))}</b>${esc(L.success)}${meter(tot)}</div><div class="kpi"><b>${nP}</b>${esc(L.players)}</div><div class="kpi"><b>${Q.length}${d.n>Q.length?' / '+d.n:''}</b>${esc(L.questions)}</div></div><p class="small">${esc(L.hint)}</p>`;
+ const group=f=>{const m=new Map();Q.forEach((q,i)=>{const k=f(q);if(!m.has(k))m.set(k,[]);m.get(k).push(cs[i].succ)});return [...m].map(([k,v])=>[k,v.reduce((a,b)=>a+b,0)/v.length,v.length])};
+ const tbl=(title,rows,lab)=>`<h3>${esc(title)}</h3><table><tr><th></th><th class="num">${esc(L.questions)}</th><th class="num">${esc(L.succ)}</th><th style="width:40%"></th></tr>${rows.map(([k,v,n])=>`<tr><td>${esc(lab(k))}</td><td class="num">${n}</td><td class="num">${fp(pct(v,1))}</td><td>${meter(v)}</td></tr>`).join('')}</table>`;
+ h+=tbl(L.byLevel,group(q=>q.stufe||'').sort((a,b)=>['leicht','mittel','schwer',''].indexOf(a[0])-['leicht','mittel','schwer',''].indexOf(b[0])),k=>L[k]||L.nolevel);
+ h+=tbl(L.byType,group(q=>q.typ),k=>L[k]||k);
+ const weak=Q.map((q,i)=>[q,cs[i],i]).filter(x=>x[1].succ<0.7).sort((a,b)=>a[1].succ-b[1].succ);
+ h+=`<h2>${esc(L.weak)}</h2>`+(weak.length?`<ol class="weak">${weak.map(([q,c,i])=>`<li><b>${fp(pct(c.succ,1))}</b> – ${esc(q.frage.split('\n').pop())} <span class="small">(${esc(L.q)} ${i+1})</span></li>`).join('')}</ol>`:`<p>${esc(L.noWeak)}</p>`);
+ h+=`<h2>${esc(L.detail)}</h2>`;
+ Q.forEach((q,i)=>{const c=cs[i],N=c.total;
+  h+=`<div class="q"><div class="qh"><span>${esc(L.q)} ${i+1} · ${esc(L[q.typ]||q.typ)}${q.stufe?' · '+esc(L[q.stufe]||q.stufe):''}</span><span><b>${fp(pct(c.succ,1))}</b> ${esc(L.succ)}</span></div><div class="qt">${esc(q.frage)}</div>${q.bild?`<img class="qimg" src="${esc(q.bild)}" alt="">`:''}`;
+  if(q.options){h+=`<table><tr><th></th><th>${esc(L.answer)}</th><th class="num">${esc(L.count)}</th><th class="num">%</th></tr>`+q.options.map((o,j)=>`<tr><td>${String.fromCharCode(65+j)})</td><td>${o.bild?`<img class="oimg" src="${esc(o.bild)}" alt="">`:''}${esc(o.text)} ${o.correct?'<span class="ok">✓</span>':''}</td><td class="num">${o.count}/${N}</td><td class="num">${fp(pct(o.count,N))}</td></tr>`).join('')+`<tr><td></td><td class="small">${esc(L.none)}</td><td class="num">${c.none}/${N}</td><td class="num">${fp(pct(c.none,N))}</td></tr></table>`}
+  const chips=(q.typ==='auswahl'||q.typ==='eingabe'?['right','wrong','none']:['right','part','wrong','none']);
+  h+=`<div class="st">${chips.map(k=>`<span class="chip c-${k}">${esc(L[k])}: ${c[k]}/${N}</span>`).join('')}</div>`;
+  if(q.solution&&q.solution.length)h+=`<div><b>${esc(L.solution)}:</b> ${q.solution.map(esc).join(' · ')}</div>`;
+  if(q.topWrong&&q.topWrong.length)h+=`<div><b>${esc(L.topWrong)}:</b> ${q.topWrong.map(([t,n])=>esc(t)+' ('+n+')').join(', ')}</div>`;
+  if(q.missed&&q.missed.length)h+=`<div><b>${esc(L.missed)}:</b> ${q.missed.map(([t,n])=>esc(t)+' ('+n+')').join(', ')}</div>`;
+  const by=k=>q.rows.filter(r=>r.status===k).map(r=>esc(r.name)).join(', ');
+  h+=`<div class="names">${chips.filter(k=>k!=='right').map(k=>by(k)?`<div><b>${esc(L[k])}:</b> ${by(k)}</div>`:'').join('')}</div></div>`});
+ if((d.ranking||[]).length)h+=`<div class="rankSec"><h2>${esc(L.ranking)}</h2><table><tr><th>#</th><th>${esc(L.name)}</th><th class="num">${esc(L.points)}</th></tr>${d.ranking.map((r,i)=>`<tr><td>${i+1}.</td><td>${esc(r.name)}</td><td class="num">${r.score}</td></tr>`).join('')}</table></div>`;
+ out.innerHTML=h}
+hideNames.onchange=()=>document.body.classList.toggle('noNames',hideNames.checked);
+pdf.onclick=()=>window.print();
+load();
+</script></body></html>

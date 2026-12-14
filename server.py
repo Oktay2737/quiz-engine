@@ -331,13 +331,15 @@ def nice_name(n):
         return first + rest
     return ''.join(x if x in (' ', '-', '.') else part(x) for x in re.split(r'([ .-])', n))
 PAGE = (BASE / 'static' / 'spiel.html').read_text(encoding='utf8')
+REPORT_PAGE = (BASE / 'static' / 'bericht.html').read_text(encoding='utf8')
 # Avatare (selbst gezeichnete SVGs). Jeder Avatar darf in einem Raum nur einmal vergeben sein.
 AVATARS = json.loads((BASE / 'static' / 'avatare.json').read_text(encoding='utf8'))
 AVATAR_IDS = [a['id'] for a in AVATARS]
 PAGE = PAGE.replace('/*AVATARE*/', 'const AVATARS=' + json.dumps(AVATARS, ensure_ascii=False) + ';')
 
 # All room state is switched only while holding the shared lock.
-ROOM_FIELDS = 'pin admin editor own board players rejected phase idx end quiz questions duration roundid paused frozen distribution teacher_last_seen teacher_left_at'.split()
+ROOM_FIELDS = 'pin admin editor own board players rejected phase idx end quiz questions duration roundid paused frozen distribution teacher_last_seen teacher_left_at report'.split()
+report = {}   # Bericht für die Lehrkraft: Ergebnis je Frage (nur im Speicher, solange der Raum offen ist)
 MASTER_KEY = admin
 rooms = {}
 def snapshot(): return {k: globals()[k] for k in ROOM_FIELDS}
@@ -514,7 +516,7 @@ def locate(key='', token='', join_pin=''):
 def new_room(can_edit=False, quizzes=None, board_game=None):
     if len(rooms) >= 50: raise ValueError('Zu viele Spielräume.')
     k = secrets.token_urlsafe(32)
-    rooms[k] = dict(pin=unique_pin(), admin=k, editor=can_edit and not quizzes and not board_game, own=quizzes or {}, board=board_game, players={}, rejected={}, phase='lobby', idx=0, end=0, quiz=next(iter(quizzes)) if quizzes else FIRST_QUIZ, questions=[],
+    rooms[k] = dict(report={}, pin=unique_pin(), admin=k, editor=can_edit and not quizzes and not board_game, own=quizzes or {}, board=board_game, players={}, rejected={}, phase='lobby', idx=0, end=0, quiz=next(iter(quizzes)) if quizzes else FIRST_QUIZ, questions=[],
                     duration=600 if board_game else 20, roundid=0, paused=False, frozen=0, distribution=[],
                     teacher_last_seen=time.monotonic(), teacher_left_at=None)
     return k
@@ -553,17 +555,17 @@ def build_questions(quiz_id, count, level='gemischt'):
         chosen = random.sample(pool, n)
     result = []
     for q in chosen:                      # Antworten mischen, richtige Antwort mitführen
-        if q.get('typ') in DD_TYPES: result.append(shuffle_dd(q)); continue
-        if q.get('typ') == EG_TYPE: result.append({'typ': EG_TYPE, 'frage': q['frage'], 'bild': q['bild'], 'eg': q['eg'], 'antworten': [], 'richtig': None, 'abilder': None}); continue
+        if q.get('typ') in DD_TYPES: result.append({**shuffle_dd(q), 'stufe': q.get('stufe')}); continue
+        if q.get('typ') == EG_TYPE: result.append({'typ': EG_TYPE, 'frage': q['frage'], 'bild': q['bild'], 'eg': q['eg'], 'antworten': [], 'richtig': None, 'abilder': None, 'stufe': q.get('stufe')}); continue
         order = list(range(len(q['antworten']))); random.shuffle(order)
         ab = q.get('abilder')
         if q.get('typ') == MF_TYPE:
             result.append({'typ': MF_TYPE, 'frage': q['frage'], 'bild': q['bild'], 'antworten': [q['antworten'][i] for i in order],
-                           'richtig': sorted(order.index(r) for r in q['richtig']), 'abilder': [ab[i] for i in order] if ab else None})
+                           'richtig': sorted(order.index(r) for r in q['richtig']), 'abilder': [ab[i] for i in order] if ab else None, 'stufe': q.get('stufe')})
             continue
         result.append({'frage': q['frage'], 'bild': q['bild'],
                        'antworten': [q['antworten'][i] for i in order], 'richtig': order.index(q['richtig']),
-                       'abilder': [ab[i] for i in order] if ab else None})
+                       'abilder': [ab[i] for i in order] if ab else None, 'stufe': q.get('stufe')})
     return result
 
 def shuffle_dd(q):
@@ -746,6 +748,16 @@ class Handler(BaseHTTPRequestHandler):
                 qid = q.get('id', [''])[0]
                 if qid not in QUIZZES: return self.reply({'error': 'Spiel nicht gefunden.'}, 404)
                 return self.reply({'id': qid, **QUIZZES[qid], 'status': github_status.get(qid, ''), 'github': bool(GITHUB_TOKEN)})
+        if u.path == '/bericht' and key in rooms: return self.reply(REPORT_PAGE, html=True)
+        if u.path == '/bericht-daten':   # nur die Lehrkraft des Raums
+            with lock:
+                r = rooms.get(key)
+                if not r: return self.reply({'error': 'Keine Berechtigung.'}, 403)
+                rep_ = r.get('report') or {}
+                ranking = sorted(({'name': v['name'], 'score': v.get('score', 0)} for v in r['players'].values() if v.get('ok') and not v.get('solo')), key=lambda x: -x['score'])
+                return self.reply({'title': rep_.get('title', ''), 'date': rep_.get('date', ''), 'n': rep_.get('n', 0),
+                                   'questions': [rep_['q'][i] for i in sorted(rep_.get('q', {}))], 'ranking': ranking,
+                                   'lang': room_lang.get(key, ('de', 'de'))[1]})
         if u.path == '/brett':   # Tafelspiel-Datei des Raums (nur für Teilnehmende während des Spiels und die Lehrkraft)
             with lock:
                 room = locate(key, token)
@@ -913,7 +925,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply({'token': t})
 
     def room_action(self, d, a):
-        global phase, idx, end, pin, quiz, questions, duration, roundid, paused, frozen, teacher_last_seen, teacher_left_at
+        global phase, idx, end, pin, quiz, questions, duration, roundid, paused, frozen, teacher_last_seen, teacher_left_at, report
         try:
             tick()
             if a == 'save_quiz': return self.save_quiz(d)
@@ -983,7 +995,7 @@ class Handler(BaseHTTPRequestHandler):
                     assert any(v.get('ok') for v in players.values()), 'Bitte zuerst mindestens einen Teilnehmer zulassen.'
                     qz = d.get('quiz'); count = d.get('count'); dur = d.get('duration'); level = d.get('level') or 'gemischt'
                     assert qz in room_quizzes() and count in COUNTS and dur in DURATIONS and level in LEVELS, 'Ungültige Einstellungen.'
-                    quiz = qz; duration = dur; questions = build_questions(qz, count, level); idx = 0;
+                    quiz = qz; duration = dur; questions = build_questions(qz, count, level); idx = 0; report = {'title': room_quizzes()[qz]['titel'], 'date': time.strftime('%d.%m.%Y %H:%M', time.localtime()), 'q': {}, 'n': len(questions)};
                     roundid += 1
                     for v in players.values(): v['left'] = 0
                     begin()
@@ -1031,6 +1043,11 @@ def begin():
     phase = 'question'; end = time.monotonic() + (UNTIMED if solo_only() else duration)
 
 def reveal():
+    _reveal()
+    try: record_report()
+    except Exception as e: print('Bericht:', e, flush=True)
+
+def _reveal():
     global phase, end, distribution
     q = questions[idx]
     if q.get('typ') in DD_TYPES:        # Drag-and-Drop: Punkte anteilig nach richtig gelegten Karten
@@ -1082,6 +1099,53 @@ def reveal():
             v['score'] = sum(v['hist'].values())
         elif v['answer'] == q['richtig']: v['score'] += v.get('answer_points', 0)
     phase = 'result'; end = time.monotonic() + (UNTIMED if solo_only() else RESULT_TIME)
+
+
+def dd_card_text(q, i):
+    k = q['karten'][i] if q['typ'] != 'paare' else None
+    return (k.get('text') or '🖼') if isinstance(k, dict) else str(k) if k is not None else ''
+
+def record_report():
+    """Merkt sich das Ergebnis der aktuellen Frage für den Bericht (Schüler ohne Solo-Test der Lehrkraft)."""
+    q = questions[idx]; t = q.get('typ') or 'auswahl'
+    img = lambda b: (b if str(b).startswith('https://') else '/bild/' + b) if b else None
+    rows = []; opts = None; extra = {}
+    act = [(tk, v) for tk, v in players.items() if v.get('ok') and not v.get('waiting') and not v.get('solo')]
+    if t in ('auswahl', MF_TYPE):
+        opts = [{'text': a, 'count': 0, 'correct': (i in q['richtig']) if t == MF_TYPE else i == q['richtig'],
+                 'bild': img(q['abilder'][i]) if q.get('abilder') and q['abilder'][i] else None} for i, a in enumerate(q['antworten'])]
+    missed = {}; wrongs = {}
+    for tk, v in act:
+        a = v['answer']
+        if a is None: st = 'none'
+        elif t == 'auswahl':
+            opts[a]['count'] += 1; st = 'right' if a == q['richtig'] else 'wrong'
+        elif t == MF_TYPE:
+            for x in a: opts[x]['count'] += 1
+            hit = set(a) & set(q['richtig'])
+            st = 'right' if a == q['richtig'] else ('part' if hit else 'wrong')
+        elif t == EG_TYPE:
+            st = 'right' if eg_check(q, a) else 'wrong'
+            if st == 'wrong':
+                k = ' '.join(str(a).split())[:40]; c = wrongs.setdefault(k.casefold(), [k, 0]); c[1] += 1
+        else:
+            frac, ok = dd_check(q, a)
+            st = 'right' if frac == 1 else ('part' if frac > 0 else 'wrong')
+            for i, good in enumerate(ok):
+                if not good:
+                    name = q['links'][i] if t == 'paare' else dd_card_text(q, q['loesung'][i] if t == 'sortieren' else i)
+                    missed[name] = missed.get(name, 0) + 1
+        rows.append({'name': v['name'], 'status': st})
+    if t == EG_TYPE:
+        extra['solution'] = [eg_show(q)]
+        extra['topWrong'] = sorted(wrongs.values(), key=lambda x: -x[1])[:3]
+    elif t in DD_TYPES:
+        if t == 'zuordnen': extra['solution'] = [dd_card_text(q, i) + ' → ' + q['kategorien'][c] for i, c in enumerate(q['loesung'])]
+        elif t == 'sortieren': extra['solution'] = [f'{n + 1}. ' + dd_card_text(q, i) for n, i in enumerate(q['loesung'])]
+        else: extra['solution'] = [q['links'][i] + ' – ' + q['rechts'][r] for i, r in enumerate(q['loesung'])]
+        extra['missed'] = sorted(([k, c] for k, c in missed.items()), key=lambda x: -x[1])[:3]
+    report.setdefault('q', {})[idx] = {'typ': t, 'frage': q['frage'], 'bild': img(q.get('bild')), 'stufe': q.get('stufe'), 'options': opts, 'rows': rows, **extra}
+    report['n'] = len(questions)
 
 def tick():
     global phase, idx, teacher_last_seen, teacher_left_at
