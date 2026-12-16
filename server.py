@@ -841,7 +841,8 @@ class Handler(BaseHTTPRequestHandler):
             base, key = project
             try: loaded = la_rpc(base, key, "exam_load", {"p_exam": exam_id, "p_token": ex_token})
             except Exception: return self.reply({"error": "Keine Berechtigung."}, 403)
-            ed = {"id": exam_id, "cfg": (base, key, ex_token), "title": qz["titel"], "scale": scale, "total": sum(q["pts"] for q in qs),
+            ex_title = " ".join(str(ex.get("title") or "").split())[:80]
+            ed = {"id": exam_id, "cfg": (base, key, ex_token), "title": ex_title if len(ex_title) >= 2 else qz["titel"], "scale": scale, "total": sum(q["pts"] for q in qs),
                   "duration": dur, "questions": qs, "papers": {}, "status": loaded.get("status") or "open"}
             with lock:
                 try: k = new_room(exam_data=ed)
