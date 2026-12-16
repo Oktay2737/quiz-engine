@@ -714,6 +714,10 @@ def exam_queue_answer(v, i):
                                                  'answer': {'raw': c, 'text': mine, 'solution': sol, 'nr': i + 1}}
     exam_queue_student(v)
 
+def exam_queue_all(v):
+    """Bei Abgabe/Ende alle Fragen speichern, auch unbeantwortete (für den Bericht mit Nummer und Lösung)."""
+    for i in range(len(exam_paper(v['name'])['paper'])): exam_queue_answer(v, i)
+
 def exam_flush(exam_id=None):
     """Schreibt wartende Antworten in die Datenbank. Bei einem Fehler bleiben sie in der Warteschlange."""
     with EXAM_QUEUE_LOCK:
@@ -740,7 +744,7 @@ def exam_end_now():
     if phase != 'exam': return
     phase = 'finished'; exam['status'] = 'ended'
     for v in players.values():
-        if v.get('ok') and not v.get('solo'): exam_queue_student(v)
+        if v.get('ok') and not v.get('solo'): exam_queue_all(v)
     cfg = exam['cfg']; eid = exam['id']
     def fin():
         exam_flush(eid)
@@ -1052,7 +1056,7 @@ class Handler(BaseHTTPRequestHandler):
             pp = exam_paper(v['name']); v['last_seen'] = now; v['away'] = False
             assert not pp['finished'], 'Aktion nicht möglich.'
             if a == 'exam_finish':
-                pp['finished'] = True; exam_queue_student(v); return self.reply({'ok': True})
+                pp['finished'] = True; exam_queue_all(v); return self.reply({'ok': True})
             i = d.get('i'); c = d.get('choice')
             assert type(i) == int and 0 <= i < len(pp['paper']), 'Aktion nicht möglich.'
             pq = pp['paper'][i]
