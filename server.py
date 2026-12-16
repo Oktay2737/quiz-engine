@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, parse_qs, unquote, quote
 from pathlib import Path
 import json, time, secrets, threading, argparse, random, os, re, uuid, base64, unicodedata, hashlib
 from collections import OrderedDict
+from datetime import datetime, timezone
 
 p = argparse.ArgumentParser(); p.add_argument('--lan', action='store_true'); args = p.parse_args()
 BASE = Path(__file__).parent
@@ -338,7 +339,8 @@ AVATAR_IDS = [a['id'] for a in AVATARS]
 PAGE = PAGE.replace('/*AVATARE*/', 'const AVATARS=' + json.dumps(AVATARS, ensure_ascii=False) + ';')
 
 # All room state is switched only while holding the shared lock.
-ROOM_FIELDS = 'pin admin editor own board players rejected phase idx end quiz questions duration roundid paused frozen distribution teacher_last_seen teacher_left_at report'.split()
+ROOM_FIELDS = 'pin admin editor own board players rejected phase idx end quiz questions duration roundid paused frozen distribution teacher_last_seen teacher_left_at report exam'.split()
+exam = None   # Prüfung: siehe exam_new()
 report = {}   # Bericht für die Lehrkraft: Ergebnis je Frage (nur im Speicher, solange der Raum offen ist)
 MASTER_KEY = admin
 rooms = {}
@@ -452,7 +454,7 @@ def quiz_from_lernarena(data, base=''):
         if q.get("typ") == EG_TYPE:
             frage = str(q.get("frage") or "").strip(); eg = parse_eg(q.get("daten"))
             if frage and eg:
-                fragen.append({"typ": EG_TYPE, "eg": eg, "frage": frage[:300], "antworten": [], "richtig": None, "bild": img(q.get("bild")),
+                fragen.append({"id": q.get("id"), "typ": EG_TYPE, "eg": eg, "frage": frage[:300], "antworten": [], "richtig": None, "bild": img(q.get("bild")),
                                "abilder": None, "stufe": q.get("stufe") if q.get("stufe") in STUFEN else None})
             continue
         if q.get("typ") == MF_TYPE:
@@ -461,13 +463,13 @@ def quiz_from_lernarena(data, base=''):
             if frage and mf:
                 bl = d.get("bilder") if isinstance(d.get("bilder"), list) else []
                 abilder = [img(bl[j]) if j < len(bl) else None for j in range(len(mf[0]))]
-                fragen.append({"typ": MF_TYPE, "frage": frage[:300], "antworten": mf[0], "richtig": mf[1], "bild": img(q.get("bild")),
+                fragen.append({"id": q.get("id"), "typ": MF_TYPE, "frage": frage[:300], "antworten": mf[0], "richtig": mf[1], "bild": img(q.get("bild")),
                                "abilder": abilder if any(abilder) else None, "stufe": q.get("stufe") if q.get("stufe") in STUFEN else None})
             continue
         if q.get("typ") in DD_TYPES:
             frage = str(q.get("frage") or "").strip(); dd = parse_dd(q["typ"], q.get("daten"), img)
             if frage and dd:
-                fragen.append({"typ": q["typ"], "dd": dd, "frage": frage[:300], "antworten": [], "richtig": None, "bild": img(q.get("bild")),
+                fragen.append({"id": q.get("id"), "typ": q["typ"], "dd": dd, "frage": frage[:300], "antworten": [], "richtig": None, "bild": img(q.get("bild")),
                                "abilder": None, "stufe": q.get("stufe") if q.get("stufe") in STUFEN else None})
             continue
         antworten = [str(a).strip() for a in (q.get("antworten") or [])]
@@ -478,7 +480,7 @@ def quiz_from_lernarena(data, base=''):
         elif not (isinstance(bild, str) and IMAGE_NAME.match(bild) and (IMAGE_DIR / bild).is_file()): bild = None
         ab = q.get("antwort_bilder") if isinstance(q.get("antwort_bilder"), list) else []
         abilder = [cache_lernarena_image(ab[j], base) if j < len(ab) and isinstance(ab[j], str) and ab[j].startswith('https://') else None for j in range(len(antworten))]
-        fragen.append({"frage": frage[:300], "antworten": [a[:120] for a in antworten], "richtig": richtig, "bild": bild,
+        fragen.append({"id": q.get("id"), "frage": frage[:300], "antworten": [a[:120] for a in antworten], "richtig": richtig, "bild": bild,
                        "abilder": abilder if any(abilder) else None,
                        "stufe": q.get("stufe") if q.get("stufe") in STUFEN else None})
     if not fragen: raise ValueError("Dieses Spiel hat noch keine spielbaren Fragen.")
@@ -513,10 +515,10 @@ def locate(key='', token='', join_pin=''):
         if join_pin and join_pin == r['pin']: return k
     return None
 
-def new_room(can_edit=False, quizzes=None, board_game=None):
+def new_room(can_edit=False, quizzes=None, board_game=None, exam_data=None):
     if len(rooms) >= 50: raise ValueError('Zu viele Spielräume.')
     k = secrets.token_urlsafe(32)
-    rooms[k] = dict(report={}, pin=unique_pin(), admin=k, editor=can_edit and not quizzes and not board_game, own=quizzes or {}, board=board_game, players={}, rejected={}, phase='lobby', idx=0, end=0, quiz=next(iter(quizzes)) if quizzes else FIRST_QUIZ, questions=[],
+    rooms[k] = dict(report={}, exam=exam_data, pin=unique_pin(), admin=k, editor=can_edit and not quizzes and not board_game, own=quizzes or {}, board=board_game, players={}, rejected={}, phase='lobby', idx=0, end=0, quiz=next(iter(quizzes)) if quizzes else FIRST_QUIZ, questions=[],
                     duration=600 if board_game else 20, roundid=0, paused=False, frozen=0, distribution=[],
                     teacher_last_seen=time.monotonic(), teacher_left_at=None)
     return k
@@ -529,12 +531,12 @@ def player_status(v, now):
     """offline: keine Verbindung | away: anderes Fenster/Programm | nofs: kein Vollbild | '': alles in Ordnung"""
     if now - v['last_seen'] > PLAYER_TIMEOUT: return 'offline'
     if v.get('away'): return 'away'
-    if phase in ('question', 'result', 'playing') and v.get('fs') is False: return 'nofs'
+    if phase in ('question', 'result', 'playing', 'exam') and v.get('fs') is False: return 'nofs'
     return ''
 
 def set_away(v, away):
     """Merkt, ob ein Schüler das Spielfenster verlassen hat. Gezählt wird nur während eines laufenden Spiels."""
-    if away and not v.get('away') and phase in ('question', 'result', 'playing'): v['left'] = v.get('left', 0) + 1
+    if away and not v.get('away') and phase in ('question', 'result', 'playing', 'exam'): v['left'] = v.get('left', 0) + 1
     v['away'] = away
 
 def build_questions(quiz_id, count, level='gemischt'):
@@ -624,6 +626,164 @@ def dd_valid(q, ans):
     used = [x for x in ans if x != -1]
     return all(0 <= x < n for x in used) and len(set(used)) == len(used)
 
+
+# ---------------------------------------------------------------- Prüfung
+# Jeder Schüler bekommt seine eigene Reihenfolge (fest aus Prüfungs-ID + Spitzname, damit sie nach einem Neustart gleich bleibt).
+# Antworten werden sofort bewertet und in Paketen in die LernArena-Datenbank geschrieben (RPC exam_save mit Prüfungs-Schlüssel).
+EXAM_QUEUE = {}            # exam_id -> {'cfg': (base, key, token), 'students': {name: row}, 'answers': {(name, qid): row}}
+EXAM_QUEUE_LOCK = threading.Lock()
+
+def la_rpc(base, key, fn, args, bearer=None, timeout=15):
+    req = Request(base + "/rest/v1/rpc/" + fn, data=json.dumps(args).encode(), method="POST",
+                  headers={"apikey": key, "Authorization": "Bearer " + (bearer or key), "Content-Type": "application/json"})
+    with urlopen(req, timeout=timeout) as r: return json.load(r)
+
+def exam_present(q, rnd):
+    """Eine Frage für einen Schüler mischen (Antworten / Karten). Gibt die gezeigte Fassung mit Lösung zurück."""
+    t = q.get('typ') or 'auswahl'
+    base = {'qid': q.get('id'), 'pts': q['pts'], 'stufe': q.get('stufe'), 'typ': t, 'frage': q['frage'], 'bild': q.get('bild')}
+    if t in ('auswahl', MF_TYPE):
+        order = list(range(len(q['antworten']))); rnd.shuffle(order)
+        ab = q.get('abilder')
+        base.update(antworten=[q['antworten'][i] for i in order], abilder=[ab[i] for i in order] if ab else None,
+                    richtig=sorted(order.index(r) for r in q['richtig']) if t == MF_TYPE else order.index(q['richtig']))
+    elif t == EG_TYPE:
+        base.update(eg=q['eg'], antworten=[], richtig=None, abilder=None)
+    else:
+        st = random.getstate(); random.seed(rnd.random())
+        try: base.update(shuffle_dd(q))
+        finally: random.setstate(st)
+        base['typ'] = t
+    return base
+
+def exam_paper(name):
+    key = name.casefold()
+    if key not in exam['papers']:
+        rnd = random.Random(exam['id'] + ':' + key)
+        order = list(range(len(exam['questions']))); rnd.shuffle(order)
+        exam['papers'][key] = {'paper': [exam_present(exam['questions'][i], rnd) for i in order], 'ans': {}, 'pts': {}, 'finished': False}
+    return exam['papers'][key]
+
+def exam_valid(pq, c):
+    t = pq['typ']
+    if t in DD_TYPES: return dd_valid(pq, c)
+    if t == EG_TYPE: return isinstance(c, str) and len(c) <= 60
+    n = len(pq['antworten'])
+    if t == MF_TYPE: return isinstance(c, list) and len(c) <= n and all(type(x) == int and 0 <= x < n for x in c) and len(set(c)) == len(c)
+    return type(c) == int and 0 <= c < n
+
+def exam_score(pq, c):
+    t = pq['typ']; p = pq['pts']
+    if c is None or c == '' or c == []: return 0.0
+    if t == 'auswahl': f = 1.0 if c == pq['richtig'] else 0.0
+    elif t == MF_TYPE:
+        r = set(pq['richtig']); a = set(c); f = max(0.0, (len(a & r) - len(a - r)) / len(r))
+    elif t == EG_TYPE: f = 1.0 if eg_check(pq, c) else 0.0
+    else: f, _ = dd_check(pq, c)
+    return round(f * p * 2) / 2 if f in (0.0, 1.0) else round(f * p, 2)
+
+def exam_texts(pq, c):
+    """Antwort und Lösung als lesbarer Text für den Bericht."""
+    t = pq['typ']
+    card = lambda i: (pq['karten'][i].get('text') or '🖼') if isinstance(pq['karten'][i], dict) else str(pq['karten'][i])
+    if t == 'auswahl':
+        return ([pq['antworten'][c]] if type(c) == int else []), [pq['antworten'][pq['richtig']]]
+    if t == MF_TYPE:
+        return ([pq['antworten'][i] for i in sorted(c)] if isinstance(c, list) else []), [pq['antworten'][i] for i in pq['richtig']]
+    if t == EG_TYPE: return ([c] if isinstance(c, str) and c.strip() else []), [eg_show(pq)]
+    if t == 'zuordnen':
+        mine = [card(i) + ' → ' + pq['kategorien'][x] for i, x in enumerate(c or []) if x != -1]
+        return mine, [card(i) + ' → ' + pq['kategorien'][x] for i, x in enumerate(pq['loesung'])]
+    if t == 'sortieren':
+        return [card(i) for i in (c or []) if i != -1], [card(i) for i in pq['loesung']]
+    mine = [pq['links'][i] + ' – ' + pq['rechts'][x] for i, x in enumerate(c or []) if x != -1]
+    return mine, [pq['links'][i] + ' – ' + pq['rechts'][x] for i, x in enumerate(pq['loesung'])]
+
+def exam_queue_student(v):
+    pp = exam_paper(v['name'])
+    with EXAM_QUEUE_LOCK:
+        qd = EXAM_QUEUE.setdefault(exam['id'], {'cfg': exam['cfg'], 'students': {}, 'answers': {}})
+        qd['students'][v['name']] = {'student': v['name'], 'avatar': v.get('avatar', ''), 'finished': pp['finished'], 'leaves': v.get('left', 0)}
+
+def exam_queue_answer(v, i):
+    pp = exam_paper(v['name']); pq = pp['paper'][i]; c = pp['ans'].get(i)
+    mine, sol = exam_texts(pq, c)
+    with EXAM_QUEUE_LOCK:
+        qd = EXAM_QUEUE.setdefault(exam['id'], {'cfg': exam['cfg'], 'students': {}, 'answers': {}})
+        qd['answers'][(v['name'], pq['qid'])] = {'student': v['name'], 'question_id': pq['qid'], 'points': pp['pts'].get(i, 0), 'max_points': pq['pts'],
+                                                 'answer': {'raw': c, 'text': mine, 'solution': sol, 'nr': i + 1}}
+    exam_queue_student(v)
+
+def exam_flush(exam_id=None):
+    """Schreibt wartende Antworten in die Datenbank. Bei einem Fehler bleiben sie in der Warteschlange."""
+    with EXAM_QUEUE_LOCK:
+        ids = [exam_id] if exam_id else list(EXAM_QUEUE)
+        jobs = [(i, EXAM_QUEUE.pop(i)) for i in ids if i in EXAM_QUEUE]
+    for i, qd in jobs:
+        base, key, token = qd['cfg']
+        try: la_rpc(base, key, 'exam_save', {'p_exam': i, 'p_token': token, 'p_students': list(qd['students'].values()), 'p_answers': list(qd['answers'].values())})
+        except Exception as e:
+            print('Prüfung speichern fehlgeschlagen:', i, e, flush=True)
+            with EXAM_QUEUE_LOCK:
+                cur = EXAM_QUEUE.setdefault(i, {'cfg': qd['cfg'], 'students': {}, 'answers': {}})
+                for k, r in qd['students'].items(): cur['students'].setdefault(k, r)
+                for k, r in qd['answers'].items(): cur['answers'].setdefault(k, r)
+
+def exam_writer():
+    while True:
+        time.sleep(3)
+        try: exam_flush()
+        except Exception as e: print('exam_writer:', e, flush=True)
+
+def exam_end_now():
+    global phase
+    if phase != 'exam': return
+    phase = 'finished'; exam['status'] = 'ended'
+    for v in players.values():
+        if v.get('ok') and not v.get('solo'): exam_queue_student(v)
+    cfg = exam['cfg']; eid = exam['id']
+    def fin():
+        exam_flush(eid)
+        try: la_rpc(cfg[0], cfg[1], 'exam_finish', {'p_exam': eid, 'p_token': cfg[2]})
+        except Exception as e: print('exam_finish:', e, flush=True)
+    threading.Thread(target=fin, daemon=True).start()
+
+def exam_restore(loaded):
+    """Stand aus der Datenbank übernehmen (nach Neustart oder erneutem Öffnen)."""
+    by_name = {}
+    for a in loaded.get('answers') or []: by_name.setdefault(a['student'], []).append(a)
+    fin = {st['student']: bool(st.get('finished_at')) for st in loaded.get('students') or []}
+    for name in set(by_name) | set(fin):
+        pp = exam_paper(name); idx_of = {pq['qid']: i for i, pq in enumerate(pp['paper'])}
+        for a in by_name.get(name, []):
+            i = idx_of.get(a['question_id'])
+            raw = (a.get('answer') or {}).get('raw') if isinstance(a.get('answer'), dict) else None
+            if i is not None and raw is not None and exam_valid(pp['paper'][i], raw):
+                pp['ans'][i] = raw; pp['pts'][i] = exam_score(pp['paper'][i], raw)
+        pp['finished'] = fin.get(name, False)
+
+def exam_resume(loaded):
+    global phase, end, duration, roundid
+    duration = exam['duration'] * 60
+    exam_restore(loaded)
+    if loaded.get('status') == 'ended': phase = 'finished'; exam['status'] = 'ended'
+    elif loaded.get('status') == 'running' and loaded.get('started_at'):
+        try:
+            started = datetime.fromisoformat(str(loaded['started_at']).replace('Z', '+00:00'))
+            left = duration - (datetime.now(timezone.utc) - started).total_seconds()
+        except ValueError: left = duration
+        if left > 0: phase = 'exam'; end = time.monotonic() + left; roundid += 1; exam['status'] = 'running'
+        else: phase = 'exam'; end = time.monotonic(); exam_end_now()
+
+def exam_public(pq):
+    out = {'typ': pq['typ'], 'frage': pq['frage'], 'image': ('/bild/' + pq['bild']) if pq.get('bild') else None}
+    if pq['typ'] in ('auswahl', MF_TYPE):
+        out.update(answers=pq['antworten'], answerImages=[('/bild/' + x) if x else None for x in pq['abilder']] if pq.get('abilder') else None)
+        if pq['typ'] == MF_TYPE: out['mfCount'] = len(pq['richtig'])
+    elif pq['typ'] == EG_TYPE: out['eg'] = {'art': pq['eg']['art'], 'einheit': pq['eg']['einheit']}
+    else: out['dd'] = dd_public(pq)
+    return out
+
 # ---------------------------------------------------------------- HTTP
 class Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'   # Verbindungen offen halten, spart Rechenzeit
@@ -653,10 +813,39 @@ class Handler(BaseHTTPRequestHandler):
         uid = approved_teacher(token, project)
         if not uid: return self.reply({"error": "Konto nicht freigeschaltet oder Anmeldung abgelaufen."}, 403)
         try:
-            n = int(self.headers.get("Content-Length", 0) or 0); body = json.loads(self.rfile.read(n)) if 0 < n < 4096 else {}
+            n = int(self.headers.get("Content-Length", 0) or 0); body = json.loads(self.rfile.read(n)) if 0 < n < 32768 else {}
         except ValueError: body = {}
         game_id = body.get("game_id") if isinstance(body, dict) else None
         langs = (lang_code(body.get('lang')), lang_code(body.get('ui'))) if isinstance(body, dict) else ('de', 'de')
+        if game_id is not None and body.get("mode") == "exam":   # Prüfung
+            ex = body.get("exam") if isinstance(body.get("exam"), dict) else {}
+            try:
+                game_id = str(uuid.UUID(str(game_id))); exam_id = str(uuid.UUID(str(ex.get("exam_id"))))
+                ex_token = str(ex.get("token") or ""); assert re.fullmatch(r"[0-9a-f]{32,128}", ex_token)
+                pts = ex.get("points"); assert isinstance(pts, dict)
+                dur = int(ex.get("duration_min")); assert 1 <= dur <= 240
+                scale = ex.get("grade_scale"); assert isinstance(scale, list) and len(scale) == 5
+            except Exception: return self.reply({"error": "Ungültiges Spiel."}, 400)
+            try: qz = fetch_lernarena_quiz(token, project, game_id)
+            except ValueError as e: return self.reply({"error": str(e)}, 403)
+            qs = []
+            for f in qz["fragen"]:
+                try: pv = float(pts.get(str(f.get("id")), 0))
+                except (TypeError, ValueError): pv = 0
+                if f.get("id") and 0 < pv <= 100: qs.append({**f, "pts": pv})
+            if not qs: return self.reply({"error": "Dieses Spiel hat noch keine spielbaren Fragen."}, 400)
+            base, key = project
+            try: loaded = la_rpc(base, key, "exam_load", {"p_exam": exam_id, "p_token": ex_token})
+            except Exception: return self.reply({"error": "Keine Berechtigung."}, 403)
+            ed = {"id": exam_id, "cfg": (base, key, ex_token), "title": qz["titel"], "scale": scale, "total": sum(q["pts"] for q in qs),
+                  "duration": dur, "questions": qs, "papers": {}, "status": loaded.get("status") or "open"}
+            with lock:
+                try: k = new_room(exam_data=ed)
+                except ValueError as e: return self.reply({"error": str(e)}, 503)
+                room_owners[k] = uid; pending_rooms[k] = time.monotonic() + 300
+                room_la[k] = self.headers.get("Origin"); room_lang[k] = langs
+                with room_context(k): exam_resume(loaded)
+                return self.reply({"url": "/lehrer?key=" + k, "pin": rooms[k]["pin"]})
         if game_id is not None and body.get("mode") == "board":   # Tafelspiel als Wettbewerb
             try: game_id = str(uuid.UUID(str(game_id)))
             except ValueError: return self.reply({"error": "Ungültiges Spiel."}, 400)
@@ -782,6 +971,7 @@ class Handler(BaseHTTPRequestHandler):
                 me = players.get(token)
                 if me and q.get('away', [''])[0] in ('0', '1'): set_away(me, q['away'][0] == '1')
                 if me and q.get('fs', [''])[0] in ('0', '1'): me['fs'] = q['fs'][0] == '1'
+                self.want_paper = q.get('paper', [''])[0] == '1'
                 return self.room_state(key, token)
 
     def room_state(self, key, token):
@@ -795,6 +985,7 @@ class Handler(BaseHTTPRequestHandler):
             teacher_last_seen = now; teacher_left_at = None; pending_rooms.pop(key, None)
             if SOLO in players: players[SOLO]['last_seen'] = now
         if board: return self.board_state(is_teacher, me, now, was_rejected)
+        if exam: return self.exam_state(is_teacher, me, now, was_rejected)
         solo = players.get(SOLO) if is_teacher else None
         roster = sorted([{'id': v['id'], 'name': v['name'], 'avatar': v.get('avatar', ''), 'score': v['score'], 'status': player_status(v, now), 'left': v.get('left', 0)} for v in players.values() if v.get('ok')], key=lambda x: -x['score'])
         pending = [{'id': v['id'], 'name': v['name'], 'avatar': v.get('avatar', '')} for v in players.values() if not v.get('ok')] if is_teacher else []
@@ -825,6 +1016,58 @@ class Handler(BaseHTTPRequestHandler):
             canEdit=bool(is_teacher and editor), la=(room_la.get(key) if is_teacher else None), lang=room_lang.get(admin, ('de', 'de'))[0], uiLang=room_lang.get(admin, ('de', 'de'))[1], quiz=quiz, quizTitle=room_quizzes()[quiz]['titel'] if quiz in room_quizzes() else '',
             quizzes=[{'id': k, 'titel': v['titel'], 'klasse': v['klasse'], 'anzahl': len(v['fragen']),
                       'stufen': {st: sum(1 for f in v['fragen'] if f['stufe'] == st) for st in STUFEN}} for k, v in room_quizzes().items()] if is_teacher and phase == 'lobby' else []))
+
+    def exam_state(self, is_teacher, me, now, was_rejected):
+        """Prüfung: Lehrkraft sieht Fortschritt (keine Punkte), Schüler seinen eigenen Bogen."""
+        okp = [v for v in players.values() if v.get('ok') and not v.get('solo')]
+        def prog(v):
+            pp = exam_paper(v['name']); return sum(1 for c in pp['ans'].values() if c not in (None, '', [])), pp['finished']
+        roster = []
+        if is_teacher:
+            for v in sorted(okp, key=lambda v: v['name'].casefold()):
+                a, f = prog(v)
+                roster.append({'id': v['id'], 'name': v['name'], 'avatar': v.get('avatar', ''), 'answered': a, 'done': f, 'score': 0,
+                               'status': player_status(v, now), 'left': v.get('left', 0)})
+        pending = [{'id': v['id'], 'name': v['name'], 'avatar': v.get('avatar', '')} for v in players.values() if not v.get('ok')] if is_teacher else []
+        out = dict(mode='exam', phase=phase, roundid=roundid, pin=pin if is_teacher else '', players=roster, pending=pending,
+                   valid=me is not None, myName=me['name'] if me else '', myAvatar=me.get('avatar', '') if me else '',
+                   pendingMe=bool(me and not me.get('ok')), rejected=was_rejected, paused=False,
+                   remaining=max(0, end - now) if phase == 'exam' else 0, timerTotal=duration, total=len(exam['questions']),
+                   totalPoints=exam['total'], examTitle=exam['title'], quizTitle=exam['title'], done=sum(1 for v in okp if exam_paper(v['name'])['finished']),
+                   count=len(okp), la=(room_la.get(admin) if is_teacher else None), lang=room_lang.get(admin, ('de', 'de'))[0],
+                   uiLang=room_lang.get(admin, ('de', 'de'))[1], quizzes=[], canEdit=False, question='', answers=[], idx=0, solo=False, untimed=False, waiting=False)
+        if me and me.get('ok') and not is_teacher:
+            pp = exam_paper(me['name'])
+            out.update(myFinished=pp['finished'], answeredIdx=sorted(i for i, c in pp['ans'].items() if c not in (None, '', [])))
+            if self.want_paper and phase == 'exam':
+                out.update(paper=[exam_public(pq) for pq in pp['paper']], myAnswers={str(i): c for i, c in pp['ans'].items()})
+        return self.reply(out)
+
+    def exam_action(self, d, a):
+        global phase, end, roundid
+        now = time.monotonic()
+        if a in ('exam_answer', 'exam_finish'):
+            v = players.get(d.get('token'))
+            assert v and v.get('ok') and phase == 'exam' and now < end, 'Aktion nicht möglich.'
+            pp = exam_paper(v['name']); v['last_seen'] = now; v['away'] = False
+            assert not pp['finished'], 'Aktion nicht möglich.'
+            if a == 'exam_finish':
+                pp['finished'] = True; exam_queue_student(v); return self.reply({'ok': True})
+            i = d.get('i'); c = d.get('choice')
+            assert type(i) == int and 0 <= i < len(pp['paper']), 'Aktion nicht möglich.'
+            pq = pp['paper'][i]
+            assert c is None or exam_valid(pq, c), 'Ungültige Anfrage.'
+            pp['ans'][i] = c; pp['pts'][i] = exam_score(pq, c); exam_queue_answer(v, i)
+            return self.reply({'ok': True})
+        assert d.get('key') == admin, 'Keine Berechtigung.'
+        if a == 'start' and phase == 'lobby':
+            phase = 'exam'; end = now + duration; roundid += 1; exam['status'] = 'running'
+            cfg = exam['cfg']; eid = exam['id']
+            threading.Thread(target=lambda: la_rpc(cfg[0], cfg[1], 'exam_save', {'p_exam': eid, 'p_token': cfg[2], 'p_students': [], 'p_answers': []}), daemon=True).start()
+        elif a == 'exam_end' and phase == 'exam': exam_end_now()
+        elif a == 'exam_extend' and phase == 'exam': end += 300
+        else: raise ValueError('Aktion nicht möglich.')
+        return self.reply({'ok': True})
 
     def board_state(self, is_teacher, me, now, was_rejected):
         """Zustand für den Tafelspiel-Wettbewerb. Schüler sehen während des Spiels nur ihre eigenen Punkte."""
@@ -891,7 +1134,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def join(self, d):
         name = nice_name(' '.join(str(d.get('name', '')).split()))
-        assert phase in ('lobby', 'question', 'result', 'playing') and d.get('pin') == pin, 'Spiel-PIN ungültig.'
+        assert phase in ('lobby', 'question', 'result', 'playing', 'exam') and d.get('pin') == pin, 'Spiel-PIN ungültig.'
         assert NAME_OK.match(name), 'Spitzname: 2 bis 12 Buchstaben oder Ziffern, keine Emojis.'
         device = d.get('device'); assert isinstance(device, str) and len(device) == 48, 'Browserkennung fehlt.'
         now = time.monotonic()
@@ -945,6 +1188,7 @@ class Handler(BaseHTTPRequestHandler):
                 teacher_left_at = time.monotonic(); return self.reply({'ok': True})
             if a == 'join': return self.join(d)
             if board and a in ('board_score', 'start', 'board_finish', 'again', 'restart', 'kickall'): return self.board_action(d, a)
+            if exam and a not in ('focus', 'leave', 'teacher_leave', 'join', 'approve', 'approve_all', 'reject', 'kick'): return self.exam_action(d, a)
             if a in ('dd_draft', 'solo_dd_draft'):   # gelegte Karten zwischenspeichern; zählen, wenn die Zeit abläuft
                 if a == 'solo_dd_draft': assert d.get('key') == admin, 'Keine Berechtigung.'
                 v = players.get(SOLO if a == 'solo_dd_draft' else d.get('token')); c = d.get('choice'); cq = questions[idx] if questions else {}
@@ -1157,10 +1401,11 @@ def tick():
     if phase == 'lobby':   # Nur in der Lobby werden getrennte Spieler entfernt; im Spiel bleiben ihre Punkte.
         for t, v in list(players.items()):
             if now - v['last_seen'] > LOBBY_TIMEOUT: players.pop(t, None)
-    if admin not in pending_rooms and ((teacher_left_at is not None and now - teacher_left_at > TEACHER_CLOSE_GRACE)
+    if exam and phase == 'exam' and now >= end: exam_end_now()
+    if admin not in pending_rooms and not (exam and phase == 'exam') and ((teacher_left_at is not None and now - teacher_left_at > TEACHER_CLOSE_GRACE)
                                        or (teacher_last_seen is not None and now - teacher_last_seen > TEACHER_TIMEOUT)):
         clear_game(); teacher_last_seen = None; teacher_left_at = None
-    if paused: return
+    if paused or exam: return
     if board:
         if phase == 'playing':
             okp = [v for v in players.values() if v.get('ok')]
@@ -1188,6 +1433,7 @@ def clock():
 
 if __name__ == '__main__':
     threading.Thread(target=clock, daemon=True).start()
+    threading.Thread(target=exam_writer, daemon=True).start()
     port = int(os.environ.get('PORT', '8080')); host = '0.0.0.0' if args.lan or os.environ.get('PORT') else '127.0.0.1'
     ThreadingHTTPServer.request_queue_size = 128   # viele Schüler treten gleichzeitig bei
     server = ThreadingHTTPServer((host, port), Handler)
