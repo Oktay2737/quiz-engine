@@ -337,6 +337,9 @@ REPORT_PAGE = (BASE / 'static' / 'bericht.html').read_text(encoding='utf8')
 AVATARS = json.loads((BASE / 'static' / 'avatare.json').read_text(encoding='utf8'))
 AVATAR_IDS = [a['id'] for a in AVATARS]
 PAGE = PAGE.replace('/*AVATARE*/', 'const AVATARS=' + json.dumps(AVATARS, ensure_ascii=False) + ';')
+import hashlib
+BUILD = hashlib.sha1(PAGE.encode()).hexdigest()[:10]   # Version der Seite: alte, noch offene Seiten laden sich neu
+PAGE = PAGE.replace('/*BUILD*/', 'const BUILD=' + json.dumps(BUILD) + ';')
 
 # All room state is switched only while holding the shared lock.
 ROOM_FIELDS = 'pin admin editor own board players rejected phase idx end quiz questions duration roundid paused frozen distribution teacher_last_seen teacher_left_at report exam'.split()
@@ -798,6 +801,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header('Content-Type', 'text/html; charset=utf-8' if html else 'application/json; charset=utf-8')
         self.send_header('Cache-Control', 'no-store'); self.send_header('Referrer-Policy', 'no-referrer')
+        self.send_header('X-Build', BUILD)
         self.cors(); self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
 
     def cors(self):
