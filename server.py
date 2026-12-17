@@ -898,8 +898,13 @@ class Handler(BaseHTTPRequestHandler):
             except Exception: return self.reply({"error": "Ungültiges Spiel."}, 400)
             try: qz = fetch_lernarena_quiz(token, project, game_id)
             except ValueError as e: return self.reply({"error": str(e)}, 403)
+            base, key = project
+            try: extra = la_rpc(base, key, "exam_extra", {"p_exam": exam_id, "p_token": ex_token})   # Zusatzfragen nur für diese Prüfung
+            except Exception: return self.reply({"error": "Keine Berechtigung."}, 403)
+            try: extra_q = quiz_from_lernarena(extra if isinstance(extra, dict) else {}, base)["fragen"]
+            except ValueError: extra_q = []
             qs = []
-            for f in qz["fragen"]:
+            for f in qz["fragen"] + extra_q:
                 raw = pts.get(str(f.get("id")), 0)
                 if f.get("typ") == "textaufgabe":
                     try: sub = [float(x) for x in raw] if isinstance(raw, list) else []
@@ -911,7 +916,6 @@ class Handler(BaseHTTPRequestHandler):
                 except (TypeError, ValueError): pv = 0
                 if f.get("id") and 0 < pv <= 100: qs.append({**f, "pts": pv})
             if not qs: return self.reply({"error": "Dieses Spiel hat noch keine spielbaren Fragen."}, 400)
-            base, key = project
             try: loaded = la_rpc(base, key, "exam_load", {"p_exam": exam_id, "p_token": ex_token})
             except Exception: return self.reply({"error": "Keine Berechtigung."}, 403)
             ex_title = " ".join(str(ex.get("title") or "").split())[:80]
