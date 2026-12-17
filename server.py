@@ -23,7 +23,16 @@ IMAGE_DIR = QUIZ_DIR / 'bilder'
 STUFEN = ('leicht', 'mittel', 'schwer')
 LEVELS = ('gemischt',) + STUFEN
 IMAGE_NAME = re.compile(r'^[A-Za-z0-9_.-]{1,80}\.(png|jpg|jpeg|webp|svg)$')
-DD_TYPES = ('zuordnen', 'sortieren', 'paare')   # Drag-and-Drop-Fragen (Format quiz-engine/2)
+DD_TYPES = ('zuordnen', 'sortieren', 'paare', 'luecke')   # Drag-and-Drop-Fragen (Format quiz-engine/2); luecke = Lückentext
+GAP_RE = re.compile(r'\[([^\[\]]*)\]')
+
+def gap_parts(text):
+    """Lückentext zerlegen: 'A [x] B [y] C' -> (['A ', ' B ', ' C'], ['x', 'y'])."""
+    parts, words, pos = [], [], 0
+    for m in GAP_RE.finditer(text):
+        parts.append(text[pos:m.start()]); words.append(' '.join(m.group(1).split())); pos = m.end()
+    parts.append(text[pos:])
+    return parts, words
 
 def parse_dd(typ, d, image=None):
     """Prüft die Daten einer Drag-and-Drop-Frage. Gibt die bereinigten Daten zurück oder None.
@@ -58,6 +67,14 @@ def parse_dd(typ, d, image=None):
         if not 3 <= len(pairs) <= 4 or not all(a and b for a, b in pairs): return None
         if len({a.casefold() for a, _ in pairs}) != len(pairs) or len({b.casefold() for _, b in pairs}) != len(pairs): return None
         return {'paare': pairs}
+    if typ == 'luecke':
+        t = ' '.join(str(d.get('text') or '').split())
+        if not t or len(t) > 300: return None
+        if '[' in GAP_RE.sub('', t) or ']' in GAP_RE.sub('', t): return None
+        parts, words = gap_parts(t)
+        if not 3 <= len(words) <= 6 or not all(0 < len(w) <= 30 for w in words): return None
+        if len(''.join(parts).strip()) < 5: return None
+        return {'text': t, 'luecken': words}
     return None
 
 
@@ -586,6 +603,10 @@ def shuffle_dd(q):
         n = len(d['karten']); order = list(range(n))
         while order == list(range(n)): random.shuffle(order)   # nie schon richtig sortiert zeigen
         out.update(karten=[d['karten'][i] for i in order], loesung=[order.index(i) for i in range(n)])
+    elif t == 'luecke':
+        parts, words = gap_parts(d['text']); n = len(words); order = list(range(n))
+        while n > 1 and [words[i].casefold() for i in order] == [w.casefold() for w in words]: random.shuffle(order)   # Karten nie schon in richtiger Reihenfolge
+        out.update(teile=parts, karten=[{'text': words[i], 'bild': None} for i in order], loesung=[order.index(i) for i in range(n)])
     else:
         pairs = list(d['paare']); random.shuffle(pairs)
         right = list(range(len(pairs)))
@@ -597,6 +618,7 @@ def dd_public(q):
     img = lambda b: ('/bild/' + b) if b else None
     if q['typ'] == 'zuordnen': return {'kategorien': q['kategorien'], 'karten': [{'text': k['text'], 'bild': img(k['bild'])} for k in q['karten']]}
     if q['typ'] == 'sortieren': return {'karten': [{'text': k['text'], 'bild': img(k['bild'])} for k in q['karten']]}
+    if q['typ'] == 'luecke': return {'teile': q['teile'], 'karten': [{'text': k['text'], 'bild': None} for k in q['karten']]}
     return {'links': q['links'], 'rechts': q['rechts']}
 
 def dd_stats(q):
@@ -617,7 +639,11 @@ def dd_slots(q):
 
 def dd_check(q, ans):
     """Prüft eine Drag-and-Drop-Antwort. Gibt (Anteil richtig 0..1, je Platz richtig/falsch) zurück."""
-    sol = q['loesung']; ok = [isinstance(ans, list) and i < len(ans) and ans[i] == sol[i] for i in range(len(sol))]
+    sol = q['loesung']
+    if q['typ'] == 'luecke':   # gleiche Wörter sind austauschbar
+        w = lambda k: q['karten'][k]['text'].casefold()
+        ok = [isinstance(ans, list) and i < len(ans) and type(ans[i]) == int and 0 <= ans[i] < len(q['karten']) and w(ans[i]) == w(sol[i]) for i in range(len(sol))]
+    else: ok = [isinstance(ans, list) and i < len(ans) and ans[i] == sol[i] for i in range(len(sol))]
     return (sum(ok) / len(sol) if sol else 0), ok
 
 def dd_valid(q, ans):
@@ -699,6 +725,7 @@ def exam_texts(pq, c):
         return mine, [card(i) + ' → ' + pq['kategorien'][x] for i, x in enumerate(pq['loesung'])]
     if t == 'sortieren':
         return [card(i) for i in (c or []) if i != -1], [card(i) for i in pq['loesung']]
+    if t == 'luecke': return gap_texts(pq, c)
     mine = [pq['links'][i] + ' – ' + pq['rechts'][x] for i, x in enumerate(c or []) if x != -1]
     return mine, [pq['links'][i] + ' – ' + pq['rechts'][x] for i, x in enumerate(pq['loesung'])]
 
@@ -1354,6 +1381,16 @@ def _reveal():
     phase = 'result'; end = time.monotonic() + (UNTIMED if solo_only() else RESULT_TIME)
 
 
+def gap_fill(q, ks):
+    """Lückentext mit eingesetzten Karten (Index je Lücke, -1 = leer) als lesbarer Text."""
+    out = q['teile'][0]
+    for i, k in enumerate(ks): out += ('[' + q['karten'][k]['text'] + ']' if type(k) == int and k >= 0 else '[___]') + q['teile'][i + 1]
+    return ' '.join(out.split())
+
+def gap_texts(q, c):
+    mine = [gap_fill(q, c)] if isinstance(c, list) and any(x != -1 for x in c) else []
+    return mine, [gap_fill(q, q['loesung'])]
+
 def dd_card_text(q, i):
     k = q['karten'][i] if q['typ'] != 'paare' else None
     return (k.get('text') or '🖼') if isinstance(k, dict) else str(k) if k is not None else ''
@@ -1386,7 +1423,7 @@ def record_report():
             st = 'right' if frac == 1 else ('part' if frac > 0 else 'wrong')
             for i, good in enumerate(ok):
                 if not good:
-                    name = q['links'][i] if t == 'paare' else dd_card_text(q, q['loesung'][i] if t == 'sortieren' else i)
+                    name = q['links'][i] if t == 'paare' else dd_card_text(q, q['loesung'][i] if t in ('sortieren', 'luecke') else i)
                     missed[name] = missed.get(name, 0) + 1
         rows.append({'name': v['name'], 'status': st})
     if t == EG_TYPE:
@@ -1395,6 +1432,7 @@ def record_report():
     elif t in DD_TYPES:
         if t == 'zuordnen': extra['solution'] = [dd_card_text(q, i) + ' → ' + q['kategorien'][c] for i, c in enumerate(q['loesung'])]
         elif t == 'sortieren': extra['solution'] = [f'{n + 1}. ' + dd_card_text(q, i) for n, i in enumerate(q['loesung'])]
+        elif t == 'luecke': extra['solution'] = [gap_fill(q, q['loesung'])]
         else: extra['solution'] = [q['links'][i] + ' – ' + q['rechts'][r] for i, r in enumerate(q['loesung'])]
         extra['missed'] = sorted(([k, c] for k, c in missed.items()), key=lambda x: -x[1])[:3]
     report.setdefault('q', {})[idx] = {'typ': t, 'frage': q['frage'], 'bild': img(q.get('bild')), 'stufe': q.get('stufe'), 'options': opts, 'rows': rows, **extra}
