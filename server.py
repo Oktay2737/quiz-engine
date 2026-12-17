@@ -464,6 +464,18 @@ def cache_lernarena_image(url, base):
             _, (old, _) = LA_IMAGES.popitem(last=False); LA_IMAGES_BYTES[0] -= len(old)
     return name
 
+TEXT_TYPES = ('freitext', 'textaufgabe')   # nur Prüfung, Bewertung durch die Lehrkraft
+
+def parse_text_task(typ, d):
+    d = d if isinstance(d, dict) else {}
+    lim = lambda v, dflt: (lambda n: n if 50 <= n <= 5000 else dflt)(int(v) if str(v).strip().isdigit() else dflt)
+    if typ == 'freitext': return {'max': lim(d.get('max_zeichen'), 1000), 'erwartung': str(d.get('erwartung') or '')[:2000]}
+    text = str(d.get('text') or '').strip()[:5000]; tf = []
+    for t in (d.get('teilfragen') if isinstance(d.get('teilfragen'), list) else [])[:8]:
+        if isinstance(t, dict) and str(t.get('frage') or '').strip():
+            tf.append({'frage': str(t['frage']).strip()[:300], 'max': lim(t.get('max_zeichen'), 500), 'erwartung': str(t.get('erwartung') or '')[:2000]})
+    return {'text': text, 'teilfragen': tf} if text and tf else None
+
 def quiz_from_lernarena(data, base=''):
     """Wandelt die Antwort von get_quiz_for_play in das Quiz-Format der Engine um. Ungeeignete Fragen werden übersprungen."""
     if not isinstance(data, dict): raise ValueError("Spiel konnte nicht geladen werden.")
@@ -471,6 +483,12 @@ def quiz_from_lernarena(data, base=''):
     img = lambda b: (cache_lernarena_image(b, base) if isinstance(b, str) and b.startswith('https://')
                      else b if isinstance(b, str) and IMAGE_NAME.match(b) and (IMAGE_DIR / b).is_file() else None)
     for q in data.get("fragen") or []:
+        if q.get("typ") in TEXT_TYPES:
+            frage = str(q.get("frage") or "").strip(); tt = parse_text_task(q["typ"], q.get("daten"))
+            if frage and tt:
+                fragen.append({"id": q.get("id"), "typ": q["typ"], "tt": tt, "frage": frage[:300], "antworten": [], "richtig": None, "bild": img(q.get("bild")),
+                               "abilder": None, "stufe": q.get("stufe") if q.get("stufe") in STUFEN else None, "nurPruefung": True})
+            continue
         if q.get("typ") == EG_TYPE:
             frage = str(q.get("frage") or "").strip(); eg = parse_eg(q.get("daten"))
             if frage and eg:
@@ -678,6 +696,8 @@ def exam_present(q, rnd):
                     richtig=sorted(order.index(r) for r in q['richtig']) if t == MF_TYPE else order.index(q['richtig']))
     elif t == EG_TYPE:
         base.update(eg=q['eg'], antworten=[], richtig=None, abilder=None)
+    elif t in TEXT_TYPES:
+        base.update(tt=q['tt'], subpts=q.get('subpts'), antworten=[], richtig=None, abilder=None)
     else:
         st = random.getstate(); random.seed(rnd.random())
         try: base.update(shuffle_dd(q))
@@ -696,6 +716,10 @@ def exam_paper(name):
 def exam_valid(pq, c):
     t = pq['typ']
     if t in DD_TYPES: return dd_valid(pq, c)
+    if t == 'freitext': return isinstance(c, str) and len(c) <= pq['tt']['max']
+    if t == 'textaufgabe':
+        tf = pq['tt']['teilfragen']
+        return isinstance(c, list) and len(c) == len(tf) and all(isinstance(x, str) and len(x) <= tf[k]['max'] for k, x in enumerate(c))
     if t == EG_TYPE: return isinstance(c, str) and len(c) <= 60
     n = len(pq['antworten'])
     if t == MF_TYPE: return isinstance(c, list) and len(c) <= n and all(type(x) == int and 0 <= x < n for x in c) and len(set(c)) == len(c)
@@ -703,6 +727,7 @@ def exam_valid(pq, c):
 
 def exam_score(pq, c):
     t = pq['typ']; p = pq['pts']
+    if t in TEXT_TYPES: return None   # bewertet die Lehrkraft
     if c is None or c == '' or c == []: return 0.0
     if t == 'auswahl': f = 1.0 if c == pq['richtig'] else 0.0
     elif t == MF_TYPE:
@@ -726,6 +751,12 @@ def exam_texts(pq, c):
     if t == 'sortieren':
         return [card(i) for i in (c or []) if i != -1], [card(i) for i in pq['loesung']]
     if t == 'luecke': return gap_texts(pq, c)
+    if t == 'freitext':
+        return ([c.strip()] if isinstance(c, str) and c.strip() else []), ([pq['tt']['erwartung']] if pq['tt']['erwartung'] else [])
+    if t == 'textaufgabe':
+        tf = pq['tt']['teilfragen']; cc = c if isinstance(c, list) else []
+        mine = [f'{k + 1}. ' + (cc[k].strip() if k < len(cc) and cc[k].strip() else '—') for k in range(len(tf))] if any(isinstance(x, str) and x.strip() for x in cc) else []
+        return mine, [f'{k + 1}. ' + t['erwartung'] for k, t in enumerate(tf) if t['erwartung']]
     mine = [pq['links'][i] + ' – ' + pq['rechts'][x] for i, x in enumerate(c or []) if x != -1]
     return mine, [pq['links'][i] + ' – ' + pq['rechts'][x] for i, x in enumerate(pq['loesung'])]
 
@@ -740,7 +771,7 @@ def exam_queue_answer(v, i):
     mine, sol = exam_texts(pq, c)
     with EXAM_QUEUE_LOCK:
         qd = EXAM_QUEUE.setdefault(exam['id'], {'cfg': exam['cfg'], 'students': {}, 'answers': {}})
-        qd['answers'][(v['name'], pq['qid'])] = {'student': v['name'], 'question_id': pq['qid'], 'points': pp['pts'].get(i, 0), 'max_points': pq['pts'],
+        qd['answers'][(v['name'], pq['qid'])] = {'student': v['name'], 'question_id': pq['qid'], 'points': None if pq['typ'] in TEXT_TYPES else pp['pts'].get(i, 0), 'max_points': pq['pts'],
                                                  'answer': {'raw': c, 'text': mine, 'solution': sol, 'nr': i + 1}}
     exam_queue_student(v)
 
@@ -815,6 +846,10 @@ def exam_public(pq):
         out.update(answers=pq['antworten'], answerImages=[('/bild/' + x) if x else None for x in pq['abilder']] if pq.get('abilder') else None)
         if pq['typ'] == MF_TYPE: out['mfCount'] = len(pq['richtig'])
     elif pq['typ'] == EG_TYPE: out['eg'] = {'art': pq['eg']['art'], 'einheit': pq['eg']['einheit']}
+    elif pq['typ'] == 'freitext': out['tt'] = {'max': pq['tt']['max'], 'pts': pq['pts']}
+    elif pq['typ'] == 'textaufgabe':   # ohne Erwartung (nur für die Lehrkraft)
+        sp = pq.get('subpts') or []
+        out['tt'] = {'text': pq['tt']['text'], 'teilfragen': [{'frage': t['frage'], 'max': t['max'], 'pts': sp[k] if k < len(sp) else None} for k, t in enumerate(pq['tt']['teilfragen'])]}
     else: out['dd'] = dd_public(pq)
     return out
 
@@ -865,7 +900,14 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e: return self.reply({"error": str(e)}, 403)
             qs = []
             for f in qz["fragen"]:
-                try: pv = float(pts.get(str(f.get("id")), 0))
+                raw = pts.get(str(f.get("id")), 0)
+                if f.get("typ") == "textaufgabe":
+                    try: sub = [float(x) for x in raw] if isinstance(raw, list) else []
+                    except (TypeError, ValueError): sub = []
+                    if len(sub) == len(f["tt"]["teilfragen"]) and all(0 <= x <= 100 for x in sub) and sum(sub) > 0:
+                        qs.append({**f, "pts": sum(sub), "subpts": sub})
+                    continue
+                try: pv = float(raw)
                 except (TypeError, ValueError): pv = 0
                 if f.get("id") and 0 < pv <= 100: qs.append({**f, "pts": pv})
             if not qs: return self.reply({"error": "Dieses Spiel hat noch keine spielbaren Fragen."}, 400)
@@ -898,6 +940,8 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError: return self.reply({"error": "Ungültiges Spiel."}, 400)
             try: qz = fetch_lernarena_quiz(token, project, game_id)
             except ValueError as e: return self.reply({"error": str(e)}, 403)
+            qz = {**qz, "fragen": [f for f in qz["fragen"] if not f.get("nurPruefung")]}   # freie Antworten nur in Prüfungen
+            if not qz["fragen"]: return self.reply({"error": "Dieses Spiel hat nur Prüfungsfragen mit freier Antwort. Starte es als Prüfung."}, 400)
             with lock:
                 try: k = new_room(quizzes={"la_" + game_id.replace("-", ""): qz})
                 except ValueError as e: return self.reply({"error": str(e)}, 503)
@@ -1155,7 +1199,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             n = int(self.headers.get('Content-Length', 0)); assert 0 < n < 300000
             d = json.loads(self.rfile.read(n)); a = d['action']
-            assert n < 4096 or a == 'save_quiz', 'Anfrage zu groß.'
+            assert n < 4096 or a == 'save_quiz' or (a == 'exam_answer' and n < 200000), 'Anfrage zu groß.'   # freie Antworten dürfen lang sein
             with lock:
                 if a == 'join_ticket':
                     ticket = join_tickets.pop(d.get('ticket', ''), None)
