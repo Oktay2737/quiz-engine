@@ -929,6 +929,9 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as e: return self.reply({"error": str(e)}, 503)
                 room_owners[k] = uid; pending_rooms[k] = time.monotonic() + 300
                 room_la[k] = self.headers.get("Origin"); room_lang[k] = langs
+                try: cs = int(ex.get("class_size") or 0)   # Klassengröße aus der Klassenliste der Lehrkraft (nur die Anzahl, keine Namen)
+                except (TypeError, ValueError): cs = 0
+                if 2 <= cs <= 60: rooms[k]["join_num"] = cs
                 with room_context(k): exam_resume(loaded)
                 return self.reply({"url": "/lehrer?key=" + k, "pin": rooms[k]["pin"]})
         if game_id is not None and body.get("mode") == "board":   # Tafelspiel als Wettbewerb
