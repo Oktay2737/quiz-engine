@@ -1022,7 +1022,7 @@ class Handler(BaseHTTPRequestHandler):
                 rk = next((k for k, r in rooms.items() if r['pin'] == p), None); r = rooms.get(rk) if rk else None
                 nums = sorted(int(m.group(1)) for v in r['players'].values() for m in [NUM_NAME.match(v['name'])] if m) if r else []
                 return self.reply({'taken': sorted({v.get('avatar') for v in r['players'].values()} - {None, ''}) if r else [], 'lang': room_lang.get(rk, ('de', 'de'))[0] if r else None,
-                                   'num': r.get('join_num', 0) if r else 0, 'nums': nums})
+                                   'num': r.get('join_num', 0) if r else 0, 'nums': nums, 'exam': bool(r and r.get('exam'))})
         if u.path == '/quiz':
             with lock:
                 if key not in rooms or not rooms[key]['editor']: return self.reply({'error': 'Keine Berechtigung.'}, 403)
