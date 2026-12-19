@@ -359,7 +359,10 @@ BUILD = hashlib.sha1(PAGE.encode()).hexdigest()[:10]   # Version der Seite: alte
 PAGE = PAGE.replace('/*BUILD*/', 'const BUILD=' + json.dumps(BUILD) + ';')
 
 # All room state is switched only while holding the shared lock.
-ROOM_FIELDS = 'pin admin editor own board players rejected phase idx end quiz questions duration roundid paused frozen distribution teacher_last_seen teacher_left_at report exam'.split()
+ROOM_FIELDS = 'pin admin editor own board players rejected phase idx end quiz questions duration roundid paused frozen distribution teacher_last_seen teacher_left_at report exam join_num'.split()
+join_num = 0   # 0 = Spitzname; N > 0 = Schüler wählen eine Nummer 1..N (Prüfung immer mit Nummer, Datenschutz)
+NUM_NAME = re.compile(r'^Nr\. (\d{2})$')
+def num_name(n): return 'Nr. %02d' % n
 exam = None   # Prüfung: siehe exam_new()
 report = {}   # Bericht für die Lehrkraft: Ergebnis je Frage (nur im Speicher, solange der Raum offen ist)
 MASTER_KEY = admin
@@ -556,7 +559,7 @@ def locate(key='', token='', join_pin=''):
 def new_room(can_edit=False, quizzes=None, board_game=None, exam_data=None):
     if len(rooms) >= 50: raise ValueError('Zu viele Spielräume.')
     k = secrets.token_urlsafe(32)
-    rooms[k] = dict(report={}, exam=exam_data, pin=unique_pin(), admin=k, editor=can_edit and not quizzes and not board_game, own=quizzes or {}, board=board_game, players={}, rejected={}, phase='lobby', idx=0, end=0, quiz=next(iter(quizzes)) if quizzes else FIRST_QUIZ, questions=[],
+    rooms[k] = dict(report={}, exam=exam_data, join_num=30 if exam_data else 0, pin=unique_pin(), admin=k, editor=can_edit and not quizzes and not board_game, own=quizzes or {}, board=board_game, players={}, rejected={}, phase='lobby', idx=0, end=0, quiz=next(iter(quizzes)) if quizzes else FIRST_QUIZ, questions=[],
                     duration=600 if board_game else 20, roundid=0, paused=False, frozen=0, distribution=[],
                     teacher_last_seen=time.monotonic(), teacher_left_at=None)
     return k
@@ -1014,7 +1017,9 @@ class Handler(BaseHTTPRequestHandler):
             p = q.get('pin', [''])[0]
             with lock:
                 rk = next((k for k, r in rooms.items() if r['pin'] == p), None); r = rooms.get(rk) if rk else None
-                return self.reply({'taken': sorted({v.get('avatar') for v in r['players'].values()} - {None, ''}) if r else [], 'lang': room_lang.get(rk, ('de', 'de'))[0] if r else None})
+                nums = sorted(int(m.group(1)) for v in r['players'].values() for m in [NUM_NAME.match(v['name'])] if m) if r else []
+                return self.reply({'taken': sorted({v.get('avatar') for v in r['players'].values()} - {None, ''}) if r else [], 'lang': room_lang.get(rk, ('de', 'de'))[0] if r else None,
+                                   'num': r.get('join_num', 0) if r else 0, 'nums': nums})
         if u.path == '/quiz':
             with lock:
                 if key not in rooms or not rooms[key]['editor']: return self.reply({'error': 'Keine Berechtigung.'}, 403)
@@ -1076,7 +1081,7 @@ class Handler(BaseHTTPRequestHandler):
         q = questions[idx] if questions and phase != 'lobby' else None
         show_result = phase in ('result', 'finished')
         self.reply(dict(
-            phase=phase, roundid=roundid, total=len(questions), idx=idx, pin=pin if is_teacher else '', players=roster,
+            phase=phase, roundid=roundid, total=len(questions), idx=idx, pin=pin if is_teacher else '', players=roster, joinNum=join_num,
             valid=me is not None, myPoints=me.get('dd_points') if me and show_result else None, myAuto=bool(me.get('dd_auto')) if me and show_result else False, myName=me['name'] if me else '', myAvatar=me.get('avatar', '') if me else '', mine=me['answer'] if me else None, pendingMe=bool(me and not me.get('ok')), rejected=was_rejected, pending=pending,
             answered=sum(v['answer'] is not None for v in players.values() if active(v, now)),
             eligible=sum(active(v, now) for v in players.values()),
@@ -1113,7 +1118,7 @@ class Handler(BaseHTTPRequestHandler):
                 roster.append({'id': v['id'], 'name': v['name'], 'avatar': v.get('avatar', ''), 'answered': a, 'done': f, 'score': 0,
                                'status': player_status(v, now), 'left': v.get('left', 0)})
         pending = [{'id': v['id'], 'name': v['name'], 'avatar': v.get('avatar', '')} for v in players.values() if not v.get('ok')] if is_teacher else []
-        out = dict(mode='exam', phase=phase, roundid=roundid, pin=pin if is_teacher else '', players=roster, pending=pending,
+        out = dict(mode='exam', phase=phase, roundid=roundid, pin=pin if is_teacher else '', players=roster, pending=pending, joinNum=join_num,
                    valid=me is not None, myName=me['name'] if me else '', myAvatar=me.get('avatar', '') if me else '',
                    pendingMe=bool(me and not me.get('ok')), rejected=was_rejected, paused=False,
                    remaining=max(0, end - now) if phase == 'exam' else 0, timerTotal=duration, total=len(exam['questions']),
@@ -1161,7 +1166,7 @@ class Handler(BaseHTTPRequestHandler):
                    'done': bool(v.get('done')), 'status': player_status(v, now), 'left': v.get('left', 0)} for v in rank] if show_all else []
         pending = [{'id': v['id'], 'name': v['name'], 'avatar': v.get('avatar', '')} for v in players.values() if not v.get('ok')] if is_teacher else []
         okp = [v for v in players.values() if v.get('ok')]
-        self.reply(dict(mode='board', boardTitle=board['title'], phase=phase, roundid=roundid, pin=pin if is_teacher else '', players=roster,
+        self.reply(dict(mode='board', boardTitle=board['title'], phase=phase, roundid=roundid, pin=pin if is_teacher else '', players=roster, joinNum=join_num,
                         valid=me is not None, myName=me['name'] if me else '', myAvatar=me.get('avatar', '') if me else '',
                         myScore=me['score'] if me else 0, myMax=me.get('bmax', 0) if me else 0, myDone=bool(me and me.get('done')),
                         myRank=(rank.index(me) + 1) if me and me in rank and phase == 'finished' else None,
@@ -1217,7 +1222,12 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e: self.reply({'error': str(e) or 'Ungültige Anfrage.'}, 400)
 
     def join(self, d):
-        name = nice_name(' '.join(str(d.get('name', '')).split()))
+        if join_num:
+            try: n = int(d.get('number'))
+            except (TypeError, ValueError): n = 0
+            assert 1 <= n <= join_num, 'Bitte wähle deine Nummer.'
+            name = num_name(n)
+        else: name = nice_name(' '.join(str(d.get('name', '')).split()))
         assert phase in ('lobby', 'question', 'result', 'playing', 'exam') and d.get('pin') == pin, 'Spiel-PIN ungültig.'
         assert NAME_OK.match(name), 'Spitzname: 2 bis 12 Buchstaben oder Ziffern, keine Emojis.'
         device = d.get('device'); assert isinstance(device, str) and len(device) == 48, 'Browserkennung fehlt.'
@@ -1229,7 +1239,7 @@ class Handler(BaseHTTPRequestHandler):
         if old is None:
             old = next((t for t, v in players.items() if v['name'].casefold() == name.casefold() and now - v['last_seen'] > REJOIN_AFTER), None)
         if any(v['name'].casefold() == name.casefold() for t, v in players.items() if t != old):
-            raise AssertionError('Name bereits vergeben.')
+            raise AssertionError('Diese Nummer ist schon vergeben.' if join_num else 'Name bereits vergeben.')
         av = d.get('avatar') or ''
         assert av == '' or av in AVATAR_IDS, 'Unbekannter Avatar.'
         taken = {v.get('avatar') for t, v in players.items() if t != old}
@@ -1252,7 +1262,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply({'token': t})
 
     def room_action(self, d, a):
-        global phase, idx, end, pin, quiz, questions, duration, roundid, paused, frozen, teacher_last_seen, teacher_left_at, report
+        global phase, idx, end, pin, quiz, questions, duration, roundid, paused, frozen, teacher_last_seen, teacher_left_at, report, join_num
         try:
             tick()
             if a == 'save_quiz': return self.save_quiz(d)
@@ -1271,6 +1281,12 @@ class Handler(BaseHTTPRequestHandler):
                 assert d.get('key') == admin, 'Keine Berechtigung.'
                 teacher_left_at = time.monotonic(); return self.reply({'ok': True})
             if a == 'join': return self.join(d)
+            if a == 'join_mode':                  # Lehrkraft: Spitzname oder Nummer (nur im Warteraum)
+                assert d.get('key') == admin and phase == 'lobby', 'Aktion nicht möglich.'
+                try: n = int(d.get('num'))
+                except (TypeError, ValueError): n = -1
+                assert (n == 0 and not exam) or 2 <= n <= 60, 'Ungültige Einstellungen.'
+                join_num = n; return self.reply({'ok': True})
             if board and a in ('board_score', 'start', 'board_finish', 'again', 'restart', 'kickall'): return self.board_action(d, a)
             if exam and a not in ('focus', 'leave', 'teacher_leave', 'join', 'approve', 'approve_all', 'reject', 'kick'): return self.exam_action(d, a)
             if a in ('dd_draft', 'solo_dd_draft'):   # gelegte Karten zwischenspeichern; zählen, wenn die Zeit abläuft
