@@ -902,6 +902,11 @@ class Handler(BaseHTTPRequestHandler):
             try: qz = fetch_lernarena_quiz(token, project, game_id)
             except ValueError as e: return self.reply({"error": str(e)}, 403)
             base, key = project
+            with lock:   # Prüfung fortsetzen: läuft der Raum noch, denselben Raum (gleiche PIN) mit dem neuen Schlüssel weiterverwenden
+                for k0, r0 in rooms.items():
+                    if r0.get('exam') and r0['exam'].get('id') == exam_id and room_owners.get(k0) == uid:
+                        r0['exam']['cfg'] = (base, key, ex_token); room_lang[k0] = langs
+                        return self.reply({"url": "/lehrer?key=" + k0, "pin": r0["pin"]})
             try: extra = la_rpc(base, key, "exam_extra", {"p_exam": exam_id, "p_token": ex_token})   # Zusatzfragen nur für diese Prüfung
             except Exception: return self.reply({"error": "Keine Berechtigung."}, 403)
             try: extra_q = quiz_from_lernarena(extra if isinstance(extra, dict) else {}, base)["fragen"]
