@@ -570,15 +570,33 @@ def active(v, now=None):
 
 def player_status(v, now):
     """offline: keine Verbindung | away: anderes Fenster/Programm | nofs: kein Vollbild | '': alles in Ordnung"""
+    count_leave(v, now)
     if now - v['last_seen'] > PLAYER_TIMEOUT: return 'offline'
     if v.get('away'): return 'away'
     if phase in ('question', 'result', 'playing', 'exam') and v.get('fs') is False: return 'nofs'
     return ''
 
-def set_away(v, away):
-    """Merkt, ob ein Schüler das Spielfenster verlassen hat. Gezählt wird nur während eines laufenden Spiels."""
-    if away and not v.get('away') and phase in ('question', 'result', 'playing', 'exam'): v['left'] = v.get('left', 0) + 1
+LEAVE_MIN_SECONDS = 5     # kürzere Abwesenheit (Benachrichtigung, kurzer Klick daneben) zählt nicht als „verlassen“
+
+def count_leave(v, now=None):
+    """Zählt eine Abwesenheit erst, wenn sie mindestens LEAVE_MIN_SECONDS dauert – und nur einmal pro Abwesenheit."""
+    since = v.get('away_since')
+    if v.get('away') and since is not None and not v.get('away_counted') and (now or time.monotonic()) - since >= LEAVE_MIN_SECONDS:
+        v['left'] = v.get('left', 0) + 1; v['away_counted'] = True
+
+def set_away(v, away, ago=0):
+    """Merkt, ob ein Schüler das Spielfenster verlassen hat. Gezählt wird nur während eines laufenden Spiels
+    und nur, wenn die Abwesenheit mindestens LEAVE_MIN_SECONDS dauert. ago = Sekunden, die der Browser schon weg war."""
+    now = time.monotonic()
+    if away and not v.get('away'):
+        try: ago = min(max(float(ago or 0), 0), 10)
+        except (TypeError, ValueError): ago = 0
+        running = phase in ('question', 'result', 'playing', 'exam')
+        v['away_since'] = now - ago if running else None; v['away_counted'] = False
+    elif not away and v.get('away'):
+        count_leave(v, now); v['away_since'] = None
     v['away'] = away
+    if away: count_leave(v, now)
 
 def build_questions(quiz_id, count, level='gemischt'):
     """Wählt Fragen zufällig aus. 'gemischt' verteilt die Fragen möglichst gleichmäßig auf die Stufen."""
@@ -1066,7 +1084,7 @@ class Handler(BaseHTTPRequestHandler):
                                        correct=None, quizTitle='', quizzes=[], quiz=''))
             with room_context(room):
                 me = players.get(token)
-                if me and q.get('away', [''])[0] in ('0', '1'): set_away(me, q['away'][0] == '1')
+                if me and q.get('away', [''])[0] in ('0', '1'): set_away(me, q['away'][0] == '1', q.get('ago', ['0'])[0])
                 if me and q.get('fs', [''])[0] in ('0', '1'): me['fs'] = q['fs'][0] == '1'
                 self.want_paper = q.get('paper', [''])[0] == '1'
                 return self.room_state(key, token)
@@ -1146,7 +1164,7 @@ class Handler(BaseHTTPRequestHandler):
         if a in ('exam_answer', 'exam_finish'):
             v = players.get(d.get('token'))
             assert v and v.get('ok') and phase == 'exam' and now < end, 'Aktion nicht möglich.'
-            pp = exam_paper(v['name']); v['last_seen'] = now; v['away'] = False
+            pp = exam_paper(v['name']); v['last_seen'] = now; set_away(v, False)
             assert not pp['finished'], 'Aktion nicht möglich.'
             if a == 'exam_finish':
                 pp['finished'] = True; exam_queue_all(v); return self.reply({'ok': True})
@@ -1190,7 +1208,7 @@ class Handler(BaseHTTPRequestHandler):
             v = players.get(d.get('token')); sc = d.get('score'); mx = d.get('max')
             if not (v and v.get('ok') and phase == 'playing' and d.get('roundid') == roundid and not v.get('done')): return self.reply({'ok': False})
             assert type(sc) in (int, float) and type(mx) in (int, float) and 0 < mx <= 10 ** 6 and 0 <= sc <= mx, 'Ungültige Punkte.'
-            v['score'] = int(round(sc)); v['bmax'] = int(round(mx)); v['away'] = False; v['last_seen'] = time.monotonic()
+            v['score'] = int(round(sc)); v['bmax'] = int(round(mx)); set_away(v, False); v['last_seen'] = time.monotonic()
             if d.get('done'): v['done'] = True; v['done_at'] = round(time.monotonic() - (end - duration), 1)
             return self.reply({'ok': True})
         assert d.get('key') == admin, 'Keine Berechtigung.'
@@ -1277,7 +1295,7 @@ class Handler(BaseHTTPRequestHandler):
             if a == 'focus':                      # Schüler hat das Spielfenster verlassen / ist zurück
                 v = players.get(d.get('token'))
                 if v:
-                    set_away(v, bool(d.get('away'))); v['last_seen'] = time.monotonic()
+                    set_away(v, bool(d.get('away')), d.get('ago', 0)); v['last_seen'] = time.monotonic()
                     if 'fs' in d: v['fs'] = bool(d.get('fs'))
                 return self.reply({'ok': True})
             if a == 'leave':
@@ -1302,7 +1320,7 @@ class Handler(BaseHTTPRequestHandler):
                 v = players.get(SOLO if a == 'solo_dd_draft' else d.get('token')); c = d.get('choice'); cq = questions[idx] if questions else {}
                 if v and v.get('ok') and not v.get('waiting') and phase == 'question' and not paused and d.get('idx') == idx \
                         and d.get('roundid') == roundid and v['answer'] is None and ((cq.get('typ') in DD_TYPES and dd_valid(cq, c)) or (cq.get('typ') == EG_TYPE and isinstance(c, str) and len(c) <= 60)):
-                    v['dd_draft'] = c; v['away'] = False
+                    v['dd_draft'] = c; set_away(v, False)
                 return self.reply({'ok': True})
             if a in ('answer', 'solo_answer'):
                 if a == 'solo_answer': assert d.get('key') == admin, 'Keine Berechtigung.'
@@ -1315,7 +1333,7 @@ class Handler(BaseHTTPRequestHandler):
                 if cq.get('typ') == EG_TYPE and isinstance(c, str): c = ' '.join(c.split())[:40]
                 assert v and v.get('ok') and not v.get('waiting') and phase == 'question' and not paused and d.get('idx') == idx and v['answer'] is None \
                     and ok_choice and d.get('roundid') == roundid, 'Antwort nicht möglich.'
-                v['answer'] = c; v['away'] = False
+                v['answer'] = c; set_away(v, False)
                 rest = max(0, end - time.monotonic())
                 v['answer_points'] = 1000 if rest > duration + 1 else 500 + int(500 * rest / duration)
                 if all(x['answer'] is not None for x in players.values() if active(x)): reveal()
@@ -1349,7 +1367,7 @@ class Handler(BaseHTTPRequestHandler):
                     assert qz in room_quizzes() and count in COUNTS and dur in DURATIONS and level in LEVELS, 'Ungültige Einstellungen.'
                     quiz = qz; duration = dur; questions = build_questions(qz, count, level); idx = 0; report = {'title': room_quizzes()[qz]['titel'], 'date': time.strftime('%d.%m.%Y %H:%M', time.localtime()), 'q': {}, 'n': len(questions)};
                     roundid += 1
-                    for v in players.values(): v['left'] = 0
+                    for v in players.values(): v['left'] = 0; v['away_since'] = None; v['away_counted'] = False
                     begin()
                 elif (a == 'again' and phase == 'finished') or (a == 'restart' and phase in ('question', 'result', 'finished')):
                     idx = 0; phase = 'lobby'; paused = False; frozen = 0; end = 0; roundid += 1
