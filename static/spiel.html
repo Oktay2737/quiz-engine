@@ -2792,10 +2792,10 @@ async function syncExam(s){const play=!teacher&&s.mode==='exam'&&s.valid&&!s.pen
 const exHas=c=>c!==null&&c!==undefined&&(typeof c==='string'?c.trim()!=='':!(Array.isArray(c)&&(!c.length||c.every(x=>x===-1||(typeof x==='string'&&!x.trim())))));
 function exMsg(){return $('exMsg')||{}}
 function exBuild(s){$('examWrap')?.remove();const w=document.createElement('div');w.id='examWrap';
- const bar=document.createElement('div');bar.className='exBar';const who=document.createElement('span');who.className='bbName';who.append(avIcon(s.myAvatar),document.createTextNode(s.myName));const pos=document.createElement('span');pos.id='exPos';const tm=document.createElement('span');tm.id='exTime';tm.textContent=mmss(s.remaining);bar.append(who,pos,tm,sub);
+ const bar=document.createElement('div');bar.className='exBar';const who=document.createElement('span');who.className='bbName';who.append(avIcon(s.myAvatar),document.createTextNode(s.myName));const pos=document.createElement('span');pos.id='exPos';const tm=document.createElement('span');tm.id='exTime';tm.textContent=mmss(s.remaining);bar.append(who,pos,tm);
  const body=document.createElement('div');body.id='exBody';
  const nav=document.createElement('div');nav.className='exNav';const prev=document.createElement('button');prev.id='exPrev';prev.textContent='◀ Zurück';prev.onclick=()=>exGo(EX.cur-1);const dots=document.createElement('div');dots.id='exDots';const next=document.createElement('button');next.id='exNext';next.textContent='Weiter ▶';next.onclick=()=>exGo(EX.cur+1);nav.append(prev,next);const dotRow=document.createElement('div');dotRow.className='exDotRow';dotRow.append(dots);
- const foot=document.createElement('div');foot.className='exFoot';const sub=document.createElement('button');sub.id='exSubmit';sub.textContent='Prüfung abgeben';sub.onclick=exSubmit;const em=document.createElement('span');em.id='exMsg';foot.append(em);
+ const foot=document.createElement('div');foot.className='exFoot';const sub=document.createElement('button');sub.id='exSubmit';sub.textContent='Prüfung abgeben';sub.onclick=exSubmit;const em=document.createElement('span');em.id='exMsg';bar.append(sub);foot.append(em);
  EX.paper.forEach((_,i)=>{const b=document.createElement('button');b.textContent=i+1;b.onclick=()=>exGo(i);dots.append(b)});
  w.append(bar,foot,body,nav,dotRow);document.body.append(w);exShow()}
 function exGo(i){if(!EX||i<0||i>=EX.paper.length)return;exFlushAll();EX.cur=i;try{sessionStorage.setItem('exCur_'+EX.key,i)}catch(_){}exShow()}
