@@ -347,13 +347,14 @@ body.soloPlay #controls{flex:none}
 .exCard{flex:1;display:flex;align-items:center;gap:8px;font-weight:bold}.exCard img{max-height:48px;max-width:80px}
 .exRow select{font:inherit;padding:6px 8px;border-radius:8px;max-width:50%}
 .exMove{padding:0;margin:0;display:grid;place-items:center;font:bold 18px Arial;width:42px;height:38px;border-radius:8px;border:0;background:#2563eb;color:#fff;cursor:pointer}.exMove:disabled{background:#cbd5e1;cursor:default}
-#examWrap .exNav{display:flex;align-items:center;gap:8px}
+#examWrap .exNav{display:flex;justify-content:center;align-items:center;gap:16px;flex-wrap:wrap}
+#examWrap .exDotRow{display:flex;justify-content:center;margin-top:10px}
 #examWrap .exNav>button{margin:0;font:bold clamp(15px,2.2vmin,22px) Arial;padding:10px 16px;border:0;border-radius:10px;background:#fff;color:#1e3a8a;cursor:pointer;flex:none}
 #examWrap .exNav>button:disabled{opacity:.4;cursor:default}
-#exDots{flex:1;display:flex;gap:6px;overflow-x:auto;padding:4px 2px;scrollbar-width:thin}
-#exDots button{flex:none;padding:0;display:grid;place-items:center;line-height:1;margin:0;min-width:38px;height:38px;border-radius:50%;border:2px solid rgba(255,255,255,.6);background:transparent;color:#fff;font:bold 15px Arial;cursor:pointer}
+#exDots{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 8px;max-width:100%;padding:4px 2px}
+#exDots button{flex:none;padding:0;display:grid;place-items:center;line-height:1;margin:0;min-width:32px;height:32px;border-radius:50%;border:2px solid rgba(255,255,255,.6);background:transparent;color:#fff;font:bold 13px Arial;cursor:pointer}
 #exDots button.done{background:#16a34a;border-color:#16a34a}#exDots button.cur{outline:3px solid #ffe18a;outline-offset:1px}
-#examWrap .exFoot{display:flex;justify-content:center;align-items:center;gap:14px}#exMsg{color:#fecaca;font-weight:bold}
+#examWrap .exFoot{display:flex;justify-content:center;align-items:center;gap:14px;margin:6px 0 8px}#exMsg{color:#fecaca;font-weight:bold}
 #exSubmit{margin:0;font:bold clamp(16px,2.4vmin,24px) Arial;padding:10px 28px;border:0;border-radius:12px;background:#ffd23f;color:#1e2761;cursor:pointer}
 body.examRoom #musicbar{display:none!important}
 .askBox{position:fixed;inset:0;z-index:400;background:rgba(15,23,42,.55);display:grid;place-items:center;padding:16px}.askCard{background:#fff;color:#1e2a3a;border-radius:16px;padding:22px 22px 18px;max-width:460px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,.35);font-family:Arial,sans-serif}.askCard p{margin:0 0 18px;white-space:pre-line;font-size:clamp(17px,2.4vmin,21px);font-weight:bold;line-height:1.35}.askRow{display:flex;gap:12px}.askRow button{flex:1;margin:0;font:bold 17px Arial;padding:12px 10px;border-radius:12px;cursor:pointer;box-shadow:none;transform:none}.askNo{background:#fff;color:#1e3a8a;border:2px solid #cbd5e1}.askOk{background:#ffd23f;color:#1e2761;border:0}
@@ -2792,10 +2793,10 @@ function exMsg(){return $('exMsg')||{}}
 function exBuild(s){$('examWrap')?.remove();const w=document.createElement('div');w.id='examWrap';
  const bar=document.createElement('div');bar.className='exBar';const who=document.createElement('span');who.className='bbName';who.append(avIcon(s.myAvatar),document.createTextNode(s.myName));const pos=document.createElement('span');pos.id='exPos';const tm=document.createElement('span');tm.id='exTime';tm.textContent=mmss(s.remaining);bar.append(who,pos,tm);
  const body=document.createElement('div');body.id='exBody';
- const nav=document.createElement('div');nav.className='exNav';const prev=document.createElement('button');prev.id='exPrev';prev.textContent='◀ Zurück';prev.onclick=()=>exGo(EX.cur-1);const dots=document.createElement('div');dots.id='exDots';const next=document.createElement('button');next.id='exNext';next.textContent='Weiter ▶';next.onclick=()=>exGo(EX.cur+1);nav.append(prev,dots,next);
+ const nav=document.createElement('div');nav.className='exNav';const prev=document.createElement('button');prev.id='exPrev';prev.textContent='◀ Zurück';prev.onclick=()=>exGo(EX.cur-1);const dots=document.createElement('div');dots.id='exDots';const next=document.createElement('button');next.id='exNext';next.textContent='Weiter ▶';next.onclick=()=>exGo(EX.cur+1);nav.append(prev,next);const dotRow=document.createElement('div');dotRow.className='exDotRow';dotRow.append(dots);
  const foot=document.createElement('div');foot.className='exFoot';const sub=document.createElement('button');sub.id='exSubmit';sub.textContent='Prüfung abgeben';sub.onclick=exSubmit;const em=document.createElement('span');em.id='exMsg';foot.append(sub,em);
  EX.paper.forEach((_,i)=>{const b=document.createElement('button');b.textContent=i+1;b.onclick=()=>exGo(i);dots.append(b)});
- w.append(bar,body,nav,foot);document.body.append(w);exShow()}
+ w.append(bar,foot,body,nav,dotRow);document.body.append(w);exShow()}
 function exGo(i){if(!EX||i<0||i>=EX.paper.length)return;exFlushAll();EX.cur=i;try{sessionStorage.setItem('exCur_'+EX.key,i)}catch(_){}exShow()}
 function exDots(){[...$('exDots').children].forEach((b,i)=>{b.classList.toggle('done',exHas(EX.ans[i]));b.classList.toggle('cur',i===EX.cur)});$('exDots').children[EX.cur]?.scrollIntoView({block:'nearest',inline:'center'})}
 function exSave(i,c,delay=0){EX.ans[i]=c;exDots();clearTimeout(EX.saveT[i]);const go=()=>{delete EX.saveT[i];post('exam_answer',{i,choice:exHas(c)?c:null}).then(()=>{exMsg().textContent=''}).catch(e=>{exMsg().textContent=e.message})};if(delay)EX.saveT[i]=setTimeout(go,delay);else go()}
