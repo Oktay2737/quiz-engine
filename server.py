@@ -404,6 +404,16 @@ def fetch_lernarena_quiz(token, project, game_id):
         raise ValueError("Keine Berechtigung für dieses Spiel." if e.code in (401, 403) else "Spiel nicht gefunden." if e.code == 404 else "Spiel konnte nicht geladen werden.")
     except (URLError, TimeoutError): raise ValueError("LernArena ist gerade nicht erreichbar.")
 
+def fetch_exam_quiz(token, project, game_id, exam_id, ex_token):
+    """Prüfung: Fragen aus der Kopie, die beim Anlegen der Prüfung gespeichert wurde (nicht aus dem Live-Spiel).
+    Prüfungen ohne Kopie (ältere) laden wie bisher die Live-Fragen."""
+    base, key = project
+    try: snap = la_rpc(base, key, "exam_questions", {"p_exam": exam_id, "p_token": ex_token})
+    except Exception: snap = None
+    if isinstance(snap, dict) and isinstance(snap.get("fragen"), list):
+        return quiz_from_lernarena(snap, base)
+    return fetch_lernarena_quiz(token, project, game_id)
+
 def fetch_lernarena_board(token, project, game_id):
     """Lädt ein Tafelspiel (HTML) für den Wettbewerb. Die Datenbank entscheidet über die Rechte (RLS):
     sichtbar sind veröffentlichte Spiele und eigene Entwürfe der Lehrkraft."""
@@ -917,7 +927,7 @@ class Handler(BaseHTTPRequestHandler):
                 dur = int(ex.get("duration_min")); assert 1 <= dur <= 240
                 scale = ex.get("grade_scale"); assert isinstance(scale, list) and len(scale) == 5
             except Exception: return self.reply({"error": "Ungültiges Spiel."}, 400)
-            try: qz = fetch_lernarena_quiz(token, project, game_id)
+            try: qz = fetch_exam_quiz(token, project, game_id, exam_id, ex_token)
             except ValueError as e: return self.reply({"error": str(e)}, 403)
             base, key = project
             with lock:   # Prüfung fortsetzen: läuft der Raum noch, denselben Raum (gleiche PIN) mit dem neuen Schlüssel weiterverwenden
