@@ -335,7 +335,7 @@ quiz = FIRST_QUIZ; questions = []; duration = 20; roundid = 0; paused = False; f
 teacher_last_seen = None; teacher_left_at = None
 SOLO = '__solo__'   # Platz der Lehrkraft im Solo-Test (nur über den Lehrerschlüssel erreichbar)
 RESULT_TIME = 10; PLAYER_TIMEOUT = 15
-TEACHER_TIMEOUT = 600   # Lehrkraft: 10 Minuten (Chrome bremst Hintergrund-Tabs auf 1 Abruf pro Minute)
+TEACHER_TIMEOUT = 120   # TEST: vorübergehend 2 Minuten; vor dem Abschluss wieder 600 (10 Minuten)
 TEACHER_CLOSE_GRACE = 8; REJOIN_AFTER = 6
 LOBBY_TIMEOUT = 60   # Warteraum: erst nach 60 s ohne Verbindung entfernen (langsame Schulrechner)
 NAME_OK = re.compile(r'^[^\W_][\w .-]{0,10}[^\W_]$')   # 2–12 Zeichen
@@ -1550,7 +1550,7 @@ def tick():
         for t, v in list(players.items()):
             if now - v['last_seen'] > LOBBY_TIMEOUT: players.pop(t, None)
     if exam and phase == 'exam' and now >= end: exam_end_now()
-    if admin not in pending_rooms and not (exam and phase == 'exam') and ((teacher_left_at is not None and now - teacher_left_at > TEACHER_CLOSE_GRACE)
+    if not (exam and phase == 'exam') and ((teacher_left_at is not None and now - teacher_left_at > TEACHER_CLOSE_GRACE)
                                        or (teacher_last_seen is not None and now - teacher_last_seen > TEACHER_TIMEOUT)):
         clear_game(); teacher_last_seen = None; teacher_left_at = None
     if paused or exam: return
