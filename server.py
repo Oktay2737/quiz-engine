@@ -412,6 +412,7 @@ def fetch_exam_quiz(token, project, game_id, exam_id, ex_token):
     except Exception: snap = None
     if isinstance(snap, dict) and isinstance(snap.get("fragen"), list):
         return quiz_from_lernarena(snap, base)
+    if game_id is None: raise ValueError("Diese Prüfung hat keine Fragenkopie.")
     return fetch_lernarena_quiz(token, project, game_id)
 
 def fetch_lernarena_board(token, project, game_id):
@@ -918,10 +919,10 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError: body = {}
         game_id = body.get("game_id") if isinstance(body, dict) else None
         langs = (lang_code(body.get('lang')), lang_code(body.get('ui'))) if isinstance(body, dict) else ('de', 'de')
-        if game_id is not None and body.get("mode") == "exam":   # Prüfung
+        if body.get("mode") == "exam":   # Prüfung (auch ohne Spiel, wenn das Spiel gelöscht wurde)
             ex = body.get("exam") if isinstance(body.get("exam"), dict) else {}
             try:
-                game_id = str(uuid.UUID(str(game_id))); exam_id = str(uuid.UUID(str(ex.get("exam_id"))))
+                game_id = str(uuid.UUID(str(game_id))) if game_id is not None else None; exam_id = str(uuid.UUID(str(ex.get("exam_id"))))
                 ex_token = str(ex.get("token") or ""); assert re.fullmatch(r"[0-9a-f]{32,128}", ex_token)
                 pts = ex.get("points"); assert isinstance(pts, dict)
                 dur = int(ex.get("duration_min")); assert 1 <= dur <= 240
