@@ -3150,13 +3150,13 @@ function clPanelOn(s){return !!(teacher&&clNames&&s.mode==='exam'&&s.phase==='lo
 function renderClassPanel(s){if(!teacher||!participantGrid)return;let box=$('classPanel');if(!box){box=document.createElement('div');box.id='classPanel';participantGrid.parentNode.insertBefore(box,participantGrid)}
  const on=clPanelOn(s);box.hidden=!on;participantGrid.hidden=on;if(participantTitle)participantTitle.hidden=on;
  if(!on){box.replaceChildren();clPanelKey='';return}
- const numOf=nm=>{const m=/^Nr\. (\d+)$/.exec(nm||'');return m?+m[1]:null};
+ const bare=nm=>String(nm||'').replace(/ – .*$/,'');const numOf=nm=>{const m=/^Nr\. (\d+)$/.exec(bare(nm));return m?+m[1]:null};
  const joined=[],seen=new Set();
- for(const q of (s.pending||[])){seen.add(q.name);joined.push({name:q.name,id:q.id,pending:true,n:numOf(q.name)})}
- for(const p of (s.players||[])){if(seen.has(p.name))continue;seen.add(p.name);joined.push({name:p.name,id:p.id,pending:false,n:numOf(p.name)})}
+ for(const q of (s.pending||[])){seen.add(bare(q.name));joined.push({name:q.name,id:q.id,pending:true,n:numOf(q.name)})}
+ for(const p of (s.players||[])){if(seen.has(bare(p.name)))continue;seen.add(bare(p.name));joined.push({name:p.name,id:p.id,pending:false,n:numOf(p.name)})}
  joined.sort((x,y)=>(x.n??9999)-(y.n??9999)||String(x.name).localeCompare(String(y.name)));
  const classRows=clNames.map((n,i)=>({num:clPad(i),n})).filter(r=>!seen.has(r.num));
- const label=(name,n)=>{const m=numOf(name);const real=m&&clNames?clNames[m-1]:null;return name+(real?' – '+real:'')};
+ const label=(name)=>{const m=numOf(name);const real=m&&clNames?clNames[m-1]:null;return bare(name)+(real?' – '+real:'')};
  const key=JSON.stringify([joined.map(j=>[j.name,j.id,j.pending]),classRows.map(r=>r.num)]);if(key===clPanelKey)return;clPanelKey=key;
  box.replaceChildren();
  const mkRow=(text,bg,dim)=>{const row=document.createElement('div');row.style.cssText='display:flex;align-items:center;gap:10px;padding:6px 10px;margin:4px 0;border-radius:8px;background:'+bg;if(dim)row.style.opacity='.55';const lb=document.createElement('span');lb.textContent=text;lb.style.flex='1';row.append(lb);return row};
