@@ -409,7 +409,7 @@ def fetch_exam_quiz(token, project, game_id, exam_id, ex_token):
     Prüfungen ohne Kopie (ältere) laden wie bisher die Live-Fragen."""
     base, key = project
     try: snap = la_rpc(base, key, "exam_questions", {"p_exam": exam_id, "p_token": ex_token})
-    except Exception as e: print("[DEBUG exam_questions]", repr(e), flush=True); snap = None
+    except Exception: snap = None
     if isinstance(snap, dict) and isinstance(snap.get("fragen"), list):
         return quiz_from_lernarena(snap, base)
     if game_id is None: raise ValueError("Diese Prüfung hat keine Fragenkopie.")
