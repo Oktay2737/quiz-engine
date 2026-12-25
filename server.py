@@ -335,7 +335,7 @@ quiz = FIRST_QUIZ; questions = []; duration = 20; roundid = 0; paused = False; f
 teacher_last_seen = None; teacher_active_at = None; teacher_left_at = None
 SOLO = '__solo__'   # Platz der Lehrkraft im Solo-Test (nur über den Lehrerschlüssel erreichbar)
 RESULT_TIME = 10; PLAYER_TIMEOUT = 15
-TEACHER_TIMEOUT = 30   # TEST: vorübergehend 30 Sekunden; vor dem Abschluss wieder 600 (10 Minuten)
+TEACHER_TIMEOUT = 600   # Lehrkraft: 10 Minuten ohne echte Aktivität (in der Lobby und nach dem Spiel)
 TEACHER_CLOSE_GRACE = 8; REJOIN_AFTER = 6
 LOBBY_TIMEOUT = 60   # Warteraum: erst nach 60 s ohne Verbindung entfernen (langsame Schulrechner)
 NAME_OK = re.compile(r'^[^\W_][\w .-]{0,10}[^\W_]$')   # 2–12 Zeichen
