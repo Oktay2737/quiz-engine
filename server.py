@@ -332,7 +332,7 @@ own = {}   # raumeigene Quizze (aus LernArena geladen); leer = Quizze aus quizze
 KICKED = {}   # Token -> Zeitpunkt: von der Lehrkraft entfernt (raumübergreifend)
 players = {}; rejected = {}; phase = 'lobby'; idx = 0; end = 0
 quiz = FIRST_QUIZ; questions = []; duration = 20; roundid = 0; paused = False; frozen = 0; distribution = []
-teacher_last_seen = None; teacher_left_at = None
+teacher_last_seen = None; teacher_active_at = None; teacher_left_at = None
 SOLO = '__solo__'   # Platz der Lehrkraft im Solo-Test (nur über den Lehrerschlüssel erreichbar)
 RESULT_TIME = 10; PLAYER_TIMEOUT = 15
 TEACHER_TIMEOUT = 120   # TEST: vorübergehend 2 Minuten; vor dem Abschluss wieder 600 (10 Minuten)
@@ -359,7 +359,7 @@ BUILD = hashlib.sha1(PAGE.encode()).hexdigest()[:10]   # Version der Seite: alte
 PAGE = PAGE.replace('/*BUILD*/', 'const BUILD=' + json.dumps(BUILD) + ';')
 
 # All room state is switched only while holding the shared lock.
-ROOM_FIELDS = 'pin admin editor own board players rejected phase idx end quiz questions duration roundid paused frozen distribution teacher_last_seen teacher_left_at report exam join_num'.split()
+ROOM_FIELDS = 'pin admin editor own board players rejected phase idx end quiz questions duration roundid paused frozen distribution teacher_last_seen teacher_active_at teacher_left_at report exam join_num'.split()
 join_num = 0   # 0 = Spitzname; N > 0 = Schüler wählen eine Nummer 1..N (Prüfung immer mit Nummer, Datenschutz)
 NUM_NAME = re.compile(r'^Nr\. (\d{2})$')
 def num_name(n): return 'Nr. %02d' % n
@@ -572,7 +572,7 @@ def new_room(can_edit=False, quizzes=None, board_game=None, exam_data=None):
     k = secrets.token_urlsafe(32)
     rooms[k] = dict(report={}, exam=exam_data, join_num=30 if exam_data else 0, pin=unique_pin(), admin=k, editor=can_edit and not quizzes and not board_game, own=quizzes or {}, board=board_game, players={}, rejected={}, phase='lobby', idx=0, end=0, quiz=next(iter(quizzes)) if quizzes else FIRST_QUIZ, questions=[],
                     duration=600 if board_game else 20, roundid=0, paused=False, frozen=0, distribution=[],
-                    teacher_last_seen=time.monotonic(), teacher_left_at=None)
+                    teacher_last_seen=time.monotonic(), teacher_active_at=time.monotonic(), teacher_left_at=None)
     return k
 
 def active(v, now=None):
@@ -1097,6 +1097,7 @@ class Handler(BaseHTTPRequestHandler):
                 me = players.get(token)
                 if me and q.get('away', [''])[0] in ('0', '1'): set_away(me, q['away'][0] == '1', q.get('ago', ['0'])[0])
                 if me and q.get('fs', [''])[0] in ('0', '1'): me['fs'] = q['fs'][0] == '1'
+                if q.get('key', [''])[0] == admin and q.get('active', [''])[0] == '1': globals()['teacher_active_at'] = time.monotonic()
                 self.want_paper = q.get('paper', [''])[0] == '1'
                 return self.room_state(key, token)
 
@@ -1550,8 +1551,10 @@ def tick():
         for t, v in list(players.items()):
             if now - v['last_seen'] > LOBBY_TIMEOUT: players.pop(t, None)
     if exam and phase == 'exam' and now >= end: exam_end_now()
-    if not (exam and phase == 'exam') and ((teacher_left_at is not None and now - teacher_left_at > TEACHER_CLOSE_GRACE)
-                                       or (teacher_last_seen is not None and now - teacher_last_seen > TEACHER_TIMEOUT)):
+    running = phase in ('question', 'result', 'playing', 'exam')   # Spiel/Prüfung läuft: keine Zeitüberschreitung
+    last_act = teacher_active_at if teacher_active_at is not None else teacher_last_seen
+    if not running and ((teacher_left_at is not None and now - teacher_left_at > TEACHER_CLOSE_GRACE)
+                        or (last_act is not None and now - last_act > TEACHER_TIMEOUT)):
         clear_game(); teacher_last_seen = None; teacher_left_at = None
     if paused or exam: return
     if board:
