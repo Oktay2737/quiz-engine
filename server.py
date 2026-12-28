@@ -796,7 +796,7 @@ def exam_queue_student(v):
     pp = exam_paper(v['name'])
     with EXAM_QUEUE_LOCK:
         qd = EXAM_QUEUE.setdefault(exam['id'], {'cfg': exam['cfg'], 'students': {}, 'answers': {}})
-        qd['students'][v['name']] = {'student': v['name'], 'avatar': v.get('avatar', ''), 'finished': pp['finished'], 'leaves': v.get('left', 0)}
+        qd['students'][v['name']] = {'student': v['name'], 'avatar': v.get('avatar', ''), 'finished': pp['finished']}
 
 def exam_queue_answer(v, i):
     pp = exam_paper(v['name']); pq = pp['paper'][i]; c = pp['ans'].get(i)
