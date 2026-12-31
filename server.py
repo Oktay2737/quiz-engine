@@ -330,6 +330,7 @@ editor = False
 board = None   # Tafelspiel-Wettbewerb: {'title', 'html'}; None = normales Quiz
 own = {}   # raumeigene Quizze (aus LernArena geladen); leer = Quizze aus quizze/*.json
 KICKED = {}   # Token -> Zeitpunkt: von der Lehrkraft entfernt (raumübergreifend)
+CLOSED = {}   # Token -> Zeitpunkt: Lehrkraft hat den Tafelspiel-Wettbewerb verlassen (Schüler sieht „Spiel schließen“)
 players = {}; rejected = {}; phase = 'lobby'; idx = 0; end = 0
 quiz = FIRST_QUIZ; questions = []; duration = 20; roundid = 0; paused = False; frozen = 0; distribution = []
 teacher_last_seen = None; teacher_active_at = None; teacher_left_at = None
@@ -337,6 +338,7 @@ SOLO = '__solo__'   # Platz der Lehrkraft im Solo-Test (nur über den Lehrerschl
 RESULT_TIME = 10; PLAYER_TIMEOUT = 15
 TEACHER_TIMEOUT = 600   # Lehrkraft: 10 Minuten ohne echte Aktivität (in der Lobby und nach dem Spiel)
 TEACHER_CLOSE_GRACE = 8; REJOIN_AFTER = 6
+BOARD_CLOSE_GRACE = 30   # laufendes Tafelspiel: Lehrer-Tab geschlossen -> erst nach 30 s für alle beenden (F5 und Versehen sind kein Ende)
 LOBBY_TIMEOUT = 60   # Warteraum: erst nach 60 s ohne Verbindung entfernen (langsame Schulrechner)
 NAME_OK = re.compile(r'^[^\W_][\w .-]{0,10}[^\W_]$')   # 2–12 Zeichen
 
@@ -1090,7 +1092,7 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             room = locate(key, token)
             if room is None:
-                return self.reply(dict(phase='lobby', roundid=0, total=0, idx=0, pin='', players=[], valid=False, kicked=KICKED.pop(token, None) is not None, mine=None, answered=0, eligible=0,
+                return self.reply(dict(phase='lobby', roundid=0, total=0, idx=0, pin='', players=[], valid=False, kicked=KICKED.pop(token, None) is not None, closed=token in CLOSED, mine=None, answered=0, eligible=0,
                                        waiting=False, distribution=[], question='', answers=[], image=None, paused=False, timerTotal=20, remaining=0,
                                        correct=None, quizTitle='', quizzes=[], quiz=''))
             with room_context(room):
@@ -1111,7 +1113,7 @@ class Handler(BaseHTTPRequestHandler):
         if is_teacher:
             teacher_last_seen = now; teacher_left_at = None; pending_rooms.pop(key, None)
             if SOLO in players: players[SOLO]['last_seen'] = now
-        if board: return self.board_state(is_teacher, me, now, was_rejected)
+        if board: return self.board_state(is_teacher, me, now, was_rejected, token in CLOSED)
         if exam: return self.exam_state(is_teacher, me, now, was_rejected)
         solo = players.get(SOLO) if is_teacher else None
         roster = sorted([{'id': v['id'], 'name': v['name'], 'avatar': v.get('avatar', ''), 'score': v['score'], 'status': player_status(v, now), 'left': v.get('left', 0)} for v in players.values() if v.get('ok')], key=lambda x: -x['score'])
@@ -1196,7 +1198,7 @@ class Handler(BaseHTTPRequestHandler):
         else: raise ValueError('Aktion nicht möglich.')
         return self.reply({'ok': True})
 
-    def board_state(self, is_teacher, me, now, was_rejected):
+    def board_state(self, is_teacher, me, now, was_rejected, closed=False):
         """Zustand für den Tafelspiel-Wettbewerb. Schüler sehen während des Spiels nur ihre eigenen Punkte."""
         rank = sorted([v for v in players.values() if v.get('ok')], key=lambda v: (-v['score'], v.get('done_at') if v.get('done') else 1e9, v['name'].casefold()))
         show_all = is_teacher or phase in ('lobby', 'finished')
@@ -1205,7 +1207,7 @@ class Handler(BaseHTTPRequestHandler):
         pending = [{'id': v['id'], 'name': v['name'], 'avatar': v.get('avatar', '')} for v in players.values() if not v.get('ok')] if is_teacher else []
         okp = [v for v in players.values() if v.get('ok')]
         self.reply(dict(mode='board', boardTitle=board['title'], phase=phase, roundid=roundid, pin=pin if is_teacher else '', players=roster, joinNum=join_num,
-                        valid=me is not None, myName=me['name'] if me else '', myAvatar=me.get('avatar', '') if me else '',
+                        valid=me is not None, closed=closed and me is None, myName=me['name'] if me else '', myAvatar=me.get('avatar', '') if me else '',
                         myScore=me['score'] if me else 0, myMax=me.get('bmax', 0) if me else 0, myDone=bool(me and me.get('done')),
                         myRank=(rank.index(me) + 1) if me and me in rank and phase == 'finished' else None,
                         pendingMe=bool(me and not me.get('ok')), rejected=was_rejected, pending=pending,
@@ -1317,7 +1319,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({'ok': True})
             if a == 'teacher_leave':
                 assert d.get('key') == admin, 'Keine Berechtigung.'
-                teacher_left_at = time.monotonic(); return self.reply({'ok': True})
+                if d.get('final') and board:      # „Zurück zur LernArena“: Tafelspiel sofort für alle schließen
+                    close_board(); teacher_last_seen = None; teacher_left_at = None
+                else: teacher_left_at = time.monotonic()
+                return self.reply({'ok': True})
             if a == 'join': return self.join(d)
             if a == 'join_mode':                  # Lehrkraft: Spitzname oder Nummer (nur im Warteraum)
                 assert d.get('key') == admin and phase == 'lobby', 'Aktion nicht möglich.'
@@ -1413,6 +1418,11 @@ class Handler(BaseHTTPRequestHandler):
 def clear_game():
     global phase, idx, end, pin, roundid, paused, frozen
     players.clear(); rejected.clear(); idx = 0; phase = 'lobby'; paused = False; frozen = 0; end = 0; roundid += 1; pin = unique_pin()
+
+def close_board():
+    """Lehrkraft ist weg: Schüler merken, damit sie „Spiel schließen“ statt der Anmeldung sehen."""
+    if board: CLOSED.update((t, time.monotonic()) for t in players if t != SOLO)
+    clear_game()
 
 UNTIMED = 10 ** 7   # Solo-Test ohne Mitspieler: kein Zeitlimit, weiter per Knopf
 
@@ -1547,6 +1557,8 @@ def tick():
         if now - at > 120: rejected.pop(t, None)
     for t, at in list(KICKED.items()):
         if now - at > 600: KICKED.pop(t, None)
+    for t, at in list(CLOSED.items()):
+        if now - at > 600: CLOSED.pop(t, None)
     if phase == 'lobby':   # Nur in der Lobby werden getrennte Spieler entfernt; im Spiel bleiben ihre Punkte.
         for t, v in list(players.items()):
             if now - v['last_seen'] > LOBBY_TIMEOUT: players.pop(t, None)
@@ -1554,8 +1566,9 @@ def tick():
     running = phase in ('question', 'result', 'playing', 'exam')   # Spiel/Prüfung läuft: keine Zeitüberschreitung
     last_act = teacher_active_at if teacher_active_at is not None else teacher_last_seen
     if not running and ((teacher_left_at is not None and now - teacher_left_at > TEACHER_CLOSE_GRACE)
-                        or (last_act is not None and now - last_act > TEACHER_TIMEOUT)):
-        clear_game(); teacher_last_seen = None; teacher_left_at = None
+                        or (last_act is not None and now - last_act > TEACHER_TIMEOUT)) \
+            or (board and running and teacher_left_at is not None and now - teacher_left_at > BOARD_CLOSE_GRACE):
+        close_board(); teacher_last_seen = None; teacher_left_at = None
     if paused or exam: return
     if board:
         if phase == 'playing':
