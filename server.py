@@ -1199,9 +1199,15 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply({'ok': True})
 
     def board_state(self, is_teacher, me, now, was_rejected, closed=False):
-        """Zustand für den Tafelspiel-Wettbewerb. Schüler sehen während des Spiels nur ihre eigenen Punkte."""
+        """Zustand für den Tafelspiel-Wettbewerb. Schüler sehen während des Spiels nur ihre eigenen Punkte und ihren eigenen Platz."""
         rank = sorted([v for v in players.values() if v.get('ok')], key=lambda v: (-v['score'], v.get('done_at') if v.get('done') else 1e9, v['name'].casefold()))
         show_all = is_teacher or phase in ('lobby', 'finished')
+        my_rank = None
+        if me and me in rank:
+            if phase == 'finished': my_rank = rank.index(me) + 1
+            elif phase == 'playing' and (me['score'] > 0 or me.get('done')):   # vorher hätte jeder nur zufällig einen Platz
+                place = lambda v: (-v['score'], v.get('done_at') if v.get('done') else 1e9)
+                my_rank = 1 + sum(place(v) < place(me) for v in rank)   # Gleichstand: gleicher Platz
         roster = [{'id': v['id'], 'name': v['name'], 'avatar': v.get('avatar', ''), 'score': v['score'] if phase != 'lobby' else 0, 'max': v.get('bmax', 0),
                    'done': bool(v.get('done')), 'status': player_status(v, now), 'left': v.get('left', 0)} for v in rank] if show_all else []
         pending = [{'id': v['id'], 'name': v['name'], 'avatar': v.get('avatar', '')} for v in players.values() if not v.get('ok')] if is_teacher else []
@@ -1209,7 +1215,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(dict(mode='board', boardTitle=board['title'], phase=phase, roundid=roundid, pin=pin if is_teacher else '', players=roster, joinNum=join_num,
                         valid=me is not None, closed=closed and me is None, myName=me['name'] if me else '', myAvatar=me.get('avatar', '') if me else '',
                         myScore=me['score'] if me else 0, myMax=me.get('bmax', 0) if me else 0, myDone=bool(me and me.get('done')),
-                        myRank=(rank.index(me) + 1) if me and me in rank and phase == 'finished' else None,
+                        myRank=my_rank,
                         pendingMe=bool(me and not me.get('ok')), rejected=was_rejected, pending=pending,
                         done=sum(1 for v in okp if v.get('done')), total=len(okp), paused=False,
                         remaining=max(0, end - now) if phase == 'playing' else 0, timerTotal=duration,
