@@ -1205,7 +1205,7 @@ class Handler(BaseHTTPRequestHandler):
         my_rank = None
         if me and me in rank:
             if phase == 'finished': my_rank = rank.index(me) + 1
-            elif phase == 'playing' and (me['score'] > 0 or me.get('done')):   # vorher hätte jeder nur zufällig einen Platz
+            elif phase == 'playing':
                 place = lambda v: (-v['score'], v.get('done_at') if v.get('done') else 1e9)
                 my_rank = 1 + sum(place(v) < place(me) for v in rank)   # Gleichstand: gleicher Platz
         roster = [{'id': v['id'], 'name': v['name'], 'avatar': v.get('avatar', ''), 'score': v['score'] if phase != 'lobby' else 0, 'max': v.get('bmax', 0),
